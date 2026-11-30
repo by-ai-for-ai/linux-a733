@@ -5,6 +5,7 @@
  * and wire the SD slot identically (card detect PF6, vmmc dc1sw2, vqmmc cldo5). Board facts from Orange Pi's 6.6 DTS
  * (linux-orangepi orange-pi-6.6-sun60iw2) and from the running board (edk2-a733 research).
  *
+ * Milestone 7 adds HDMI display (display engine, HDMI, output paths; HDMI audio and GPU still off).
  * Milestone 6 adds CPU frequency scaling (only the two CPU rails get a voltage range; see the block at the end).
  * Milestone 5 adds PCIe / NVMe (bottom M.2 slot).
  * Milestone 4 enables the PMIC driver with every rail PINNED to its hand-off voltage (see the block at the end).
@@ -20,6 +21,7 @@
 /dts-v1/;
 
 #include "sun60iw2p1.dtsi"
+#include <dt-bindings/leds/common.h>
 #define TYPEC_DP 1
 /{
 	board = "A733", "A733-ORANGEPI-4-PRO";
@@ -2151,13 +2153,7 @@
 
 
 
-&de {
-	status = "disabled";
-};
 
-&hdmi0 {
-	status = "disabled";
-};
 
 &hdmi_codec {
 	status = "disabled";
@@ -2175,21 +2171,9 @@
 	status = "disabled";
 };
 
-&tv0 {
-	status = "disabled";
-};
 
-&tv1 {
-	status = "disabled";
-};
 
-&vo0 {
-	status = "disabled";
-};
 
-&vo1 {
-	status = "disabled";
-};
 
 
 
@@ -2413,6 +2397,29 @@
 	 * table that is RXC delay 1.9 ns + 0 and 150 ps of TX delay. */
 	rx-internal-delay-ps = <1900>;
 	tx-internal-delay-ps = <150>;
+
+	/* The jack's two LEDs, wired to YT8531 LED1/LED2 (LED0 unused). Under the vendor 5.15 kernel: ext 0xA00D = 0x2600
+	 * (LED1 = orange, blinks on TX/RX) and ext 0xA00E = 0x2070 (LED2 = green, on at 10/100/1000 link). Mainline left
+	 * them at strap defaults (green blinking, orange dark). Hardware-offloaded netdev trigger; the modes (green: link,
+	 * orange: rx + tx) are set from userspace, see 60-a733-ethernet-leds.rules. */
+	leds {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		led@1 {
+			reg = <1>;
+			color = <LED_COLOR_ID_AMBER>;
+			function = LED_FUNCTION_LAN;
+			linux,default-trigger = "netdev";
+		};
+
+		led@2 {
+			reg = <2>;
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			linux,default-trigger = "netdev";
+		};
+	};
 };
 
 /* ---------------- milestone 4: PMIC (AXP8191) ----------------
@@ -2881,4 +2888,81 @@
 	/delete-node/ opp@988000000;
 	/delete-node/ opp@1196000000;
 	/delete-node/ opp@1352000000;
+};
+
+/* ---------------- milestone 9: WiFi (AIC8800D80 on SDIO, mmc1) ----------------
+ * As Orange Pi's 5.15 DTS: sdc1 at 0x04021000, 4-bit, SDIO only, IO fixed at 1.8 V (5.15: sunxi-dis-signal-vol-sw),
+ * chip supplies bldo5 + cldo1 (both 1.8 V, on at hand-off, pinned in milestone 4), WL_REG_ON = PM1, host-wake = PM0
+ * (input, unused here: the driver runs with the in-band SDIO interrupt). The vendor rfkill platform driver is replaced
+ * by the mainline mmc-pwrseq-simple holding WL_REG_ON low until the host powers the slot.
+ * vmmc is dcdc1 (3.3 V, always on, pinned): it only gives the MMC core a 3.3 V OCR window - nothing is switched.
+ * vqmmc is cldo1 (1.8 V, pinned): the core's 3.3 V signalling request is refused by the regulator and it falls back to
+ * 1.8 V, which is what the bank is set to (POW_MOD_SEL 0x02000040 = 0x01155550 at hand-off, bank G bit set).
+ * Speed held at 50 MHz high speed for bring-up; 5.15 runs SDR104.
+ */
+/ {
+	wifi_pwrseq: wifi-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		reset-gpios = <&r_pio PM 1 GPIO_ACTIVE_LOW>;
+		post-power-on-delay-ms = <200>;
+	};
+};
+
+&mmc1 {
+	bus-width = <4>;
+	non-removable;
+	cap-sd-highspeed;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	no-mmc;
+	no-sd;
+	max-frequency = <50000000>;
+	mmc-pwrseq = <&wifi_pwrseq>;
+	vmmc-supply = <&reg_dcdc1>;
+	vqmmc-supply = <&reg_cldo1>;
+	status = "okay";
+};
+
+/* ---------------- milestone 10: Bluetooth (AIC8800D80 BT on UART1) ----------------
+ * As Orange Pi's 5.15 DTS: the BT half of the combo chip is on UART1 (PG6 TX, PG7 RX, PG8 RTS, PG9 CTS) with
+ * hardware flow control; bt_rst_n = PM2 (low = reset). The vendor sunxi-bt/btlpm drivers are replaced by a mainline
+ * rfkill-gpio: unblocking it releases the reset. Userspace attaches the HCI line discipline (hciattach_opi ... aic),
+ * as on 5.15. bt_wake (PM3) and bt_hostwake (PM4) are low-power signals the vendor btlpm driver used; left alone.
+ */
+/ {
+	aliases {
+		serial1 = &uart1;
+	};
+
+	bt_rfkill: bt-rfkill {
+		compatible = "rfkill-gpio";
+		label = "aic8800-bt";
+		radio-type = "bluetooth";
+		shutdown-gpios = <&r_pio PM 2 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&uart1 {
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&uart1_pins_active>;
+	pinctrl-1 = <&uart1_pins_sleep>;
+	uart-has-rtscts;
+	status = "okay";
+};
+
+/* ---------------- SD/SDIO clock parent ----------------
+ * The A733 SMHC module clocks are CLK_SET_RATE_NO_REPARENT and come up parented to the 24 MHz crystal, so the driver
+ * could only divide 24 MHz: both the SD card (mmc0) and the WiFi SDIO bus (mmc1) ran at 24 MHz whatever
+ * max-frequency said (clk_summary: smhc0/smhc1 24000000). Pin them to pll-peri0-400m (already running, 400 MHz);
+ * the driver's new-timing mode asks for 2x the card clock, 100 MHz = 400/4 -> 50 MHz cards. 5.15 also feeds the
+ * SMHCs from the 400/300 MHz peripheral PLL taps.
+ */
+&mmc0 {
+	assigned-clocks = <&ccu CLK_SMHC0>;
+	assigned-clock-parents = <&ccu CLK_PLL_PERI0_400M>;
+};
+
+&mmc1 {
+	assigned-clocks = <&ccu CLK_SMHC1>;
+	assigned-clock-parents = <&ccu CLK_PLL_PERI0_400M>;
 };

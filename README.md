@@ -14,10 +14,12 @@ switches on the Ethernet PHY's power (AXP8191 DC1SW1), which no kernel other tha
 | 2 | USB: USB 3.1 (xHCI), USB 2 (EHCI/OHCI), the on-board hub, keyboard | ✅ 2026-11-30 |
 | 3 | Ethernet: Motorcomm YT8531, 1 Gbps (needs **edk2-a733 v0.6.2+**, which powers the PHY) | ✅ 2026-11-30 |
 | 4 | PMIC (AXP8191) driver; every rail pinned to its firmware hand-off voltage (verified register-for-register) | ✅ 2026-11-30 |
-| 5 | HDMI / display, GPU | planned |
+| 5 | HDMI display (vendor DE/HDMI driver; EDID modes, 3440x1440 tested), XFCE desktop | ✅ 2026-11-30 |
 | 6 | PCIe / NVMe: Gen3 x1, NVMe at ~620 MB/s (the firmware hands the link over trained) | ✅ 2026-11-30 |
 | 7 | CPU frequency scaling: little 416-1794 MHz, big up to 2002 MHz; voltages verified at every step | ✅ 2026-11-30 |
-| 8 | WiFi / Bluetooth (AIC8800) | planned |
+| 8 | WiFi (AIC8800D80 on SDIO, WiFi 6, 2.4/5 GHz) and Bluetooth (UART1) | ✅ 2026-11-30 |
+| 9 | Ethernet jack LEDs (green link / orange activity, offloaded to the PHY) | ✅ 2026-11-30 |
+| 10 | GPU (Imagination BXM-4-64, mainline `powervr`) | in progress |
 
 The kernel never changes a voltage: the PMIC driver runs, but every AXP8191 rail is pinned (min = max) to the voltage it
 has when the firmware hands over, measured on the board and checked against the vendor kernel. After the driver loads,
@@ -36,6 +38,9 @@ Nothing here is a fork of the kernel. `build.sh` fetches and checks three pinned
      build on the latest 6.18 stable release;
    - `sun60i-a733-orangepi-4-pro.dts` (also in `dts/` for reading), derived from Radxa's Cubie A7A device tree, with
      Orange Pi 4 Pro board facts from Orange Pi's own device tree and from measurements on the board.
+4. **[radxa-pkg/aic8800](https://github.com/radxa-pkg/aic8800)** at commit `5562c254`: the AIC8800 SDIO WiFi driver,
+   built out of tree with **`aic8800/`** from this repository (its port to Linux 6.18). Its WiFi/Bluetooth firmware
+   is not GPL and is not built or shipped here; the edk2-a733 Ubuntu images fetch it from Orange Pi on first boot.
 
 ```sh
 sudo apt install build-essential gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev   # x86-64 host
@@ -53,9 +58,12 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
 
 ### Known issues
 
-- No display or WiFi/Bluetooth yet (see the milestones).
-- SD runs at 3.3 V / 50 MHz without UHS until the PMIC milestone (writes ~5 MB/s).
-- The Ethernet jack shows one LED instead of two (the vendor driver programs the YT8531 LED registers).
+- SD runs at 3.3 V / 50 MHz high speed, no UHS yet (reads ~24 MB/s, the bus limit).
+- WiFi throughput is limited by the driver's SDIO handling for now (~16 Mbit/s down, ~9 up) although the radio
+  links at 137+ Mbit/s.
+- The Bluetooth controller needs its address set from userspace (the edk2-a733 images do this; otherwise it reports
+  the vendor default 10:11:12:13:14:15).
+- No GPU acceleration, HDMI audio or eMMC yet.
 
 ### Fixes in the patches beyond the board support
 
@@ -72,6 +80,14 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
   remounted read-only during Ubuntu's weekly `fstrim`). Dropped, as upstream does; tested with a 12 GiB trim, 0 errors.
 - `usb: sunxi usbc0`: the vendor driver wrote a 35-byte status message into the sysfs write buffer of
   `otg_role` (16 bytes for `usb_host`), corrupting the kernel heap on every write. Found with `slub_debug`.
+- `mmc: sunxi` clock: in 2x timing mode the BSP wrote the doubled module rate back into `ios->clock`, which the MMC
+  core feeds into the next call, so the rate doubled on every update until the parent capped it; with the SMHC
+  clocks also stuck on the 24 MHz crystal, SD and WiFi ran at 12 MHz. Fixed and parented to the 400 MHz PLL: 50 MHz,
+  SD reads ~6 -> 24 MB/s.
+- Ethernet jack LEDs: the 6.18 Motorcomm driver offloads LED triggers for the YT8521 only; the YT8531 has the same
+  LED registers, so it now gets the same ops (the vendor 5.15 values decode exactly to link / activity).
+- WiFi: WL_REG_ON through `mmc-pwrseq-simple` instead of the vendor rfkill platform driver; the BSP's USB-only AIC8800
+  driver is disabled because its `CONFIG_PLATFORM_ALLWINNER` leaked into the SDIO driver build.
 - Ethernet: the YT8531 must output 125 MHz for the MAC's TX clock, and needs its RGMII delays set explicitly
   (`rgmii-id`, rx 1900 ps, tx 150 ps: the values measured under the vendor kernel).
 

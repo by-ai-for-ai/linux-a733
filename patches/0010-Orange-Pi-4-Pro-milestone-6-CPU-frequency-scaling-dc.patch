@@ -1,7 +1,7 @@
 From 4de233f46779880a3b76a3efd1622aa0bf2bca98 Mon Sep 17 00:00:00 2001
 From: by-ai-for-ai <noreply@by-ai-for-ai.com>
 Date: Mon, 30 Nov 2026 09:46:56 -0500
-Subject: [PATCH 10/11] Orange Pi 4 Pro: milestone 6 - CPU frequency scaling
+Subject: [PATCH 10/15] Orange Pi 4 Pro: milestone 6 - CPU frequency scaling
  (dcdc5 800-1000 mV, dcdc3 800-1050 mV)
 
 Only the two CPU rails get a voltage range, exactly the 26m-vf0400 OPP table this chip uses

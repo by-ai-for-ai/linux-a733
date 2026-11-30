@@ -1,0 +1,95 @@
+From 40b337a1edeaa43ef04dad757fec3199dc3640ca Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Mon, 30 Nov 2026 10:17:04 -0500
+Subject: [PATCH 13/15] Orange Pi 4 Pro: milestone 8 - Ethernet jack LEDs
+ (YT8531 hardware-offloaded netdev trigger)
+
+motorcomm: reuse the YT8521 LED ops for the YT8531 (same ext 0xA00C-0xA00E
+layout). DT: LED1 amber (activity), LED2 green (link), netdev trigger.
+Verified on hardware: both LEDs offloaded=1 on end0, green solid on link,
+orange blinks on traffic, as under the vendor 5.15 kernel.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../linux-6.18/sun60i-a733-orangepi-4-pro.dts | 24 +++++++++++++++++
+ patches/0105-motorcomm-yt8531-leds.patch      | 26 +++++++++++++++++++
+ 2 files changed, 50 insertions(+)
+ create mode 100644 patches/0105-motorcomm-yt8531-leds.patch
+
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index 0b5e05dc..1a69e03b 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -21,6 +21,7 @@
+ /dts-v1/;
+ 
+ #include "sun60iw2p1.dtsi"
++#include <dt-bindings/leds/common.h>
+ #define TYPEC_DP 1
+ /{
+ 	board = "A733", "A733-ORANGEPI-4-PRO";
+@@ -2396,6 +2397,29 @@
+ 	 * table that is RXC delay 1.9 ns + 0 and 150 ps of TX delay. */
+ 	rx-internal-delay-ps = <1900>;
+ 	tx-internal-delay-ps = <150>;
++
++	/* The jack's two LEDs, wired to YT8531 LED1/LED2 (LED0 unused). Under the vendor 5.15 kernel: ext 0xA00D = 0x2600
++	 * (LED1 = orange, blinks on TX/RX) and ext 0xA00E = 0x2070 (LED2 = green, on at 10/100/1000 link). Mainline left
++	 * them at strap defaults (green blinking, orange dark). Hardware-offloaded netdev trigger; the modes (green: link,
++	 * orange: rx + tx) are set from userspace, see 60-a733-ethernet-leds.rules. */
++	leds {
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		led@1 {
++			reg = <1>;
++			color = <LED_COLOR_ID_AMBER>;
++			function = LED_FUNCTION_LAN;
++			linux,default-trigger = "netdev";
++		};
++
++		led@2 {
++			reg = <2>;
++			color = <LED_COLOR_ID_GREEN>;
++			function = LED_FUNCTION_LAN;
++			linux,default-trigger = "netdev";
++		};
++	};
+ };
+ 
+ /* ---------------- milestone 4: PMIC (AXP8191) ----------------
+diff --git a/patches/0105-motorcomm-yt8531-leds.patch b/patches/0105-motorcomm-yt8531-leds.patch
+new file mode 100644
+index 00000000..f5adef9b
+--- /dev/null
++++ b/patches/0105-motorcomm-yt8531-leds.patch
+@@ -0,0 +1,26 @@
++From: by-ai-for-ai <build@localhost>
++Subject: [PATCH] net: phy: motorcomm: hardware LED control for the YT8531
++
++The YT8531 has the same LED0-2 configuration registers (ext 0xA00C-0xA00E)
++and bit layout as the YT8521, which already offloads the netdev trigger.
++Reuse those ops so boards can describe the jack LEDs in the device tree.
++
++Verified on the Orange Pi 4 Pro: the vendor 5.15 kernel programs
++0xA00D = 0x2600 (activity) and 0xA00E = 0x2070 (link), both of which these
++ops produce; under 6.18 both LEDs report offloaded=1 with the netdev trigger.
++
++---
++diff --git a/drivers/net/phy/motorcomm.c b/drivers/net/phy/motorcomm.c
++index b76011b22..670193a69 100644
++--- a/drivers/net/phy/motorcomm.c
+++++ b/drivers/net/phy/motorcomm.c
++@@ -3047,6 +3047,9 @@ static struct phy_driver motorcomm_phy_drvs[] = {
++ 		.get_wol	= ytphy_get_wol,
++ 		.set_wol	= yt8531_set_wol,
++ 		.link_change_notify = yt8531_link_change_notify,
+++		.led_hw_is_supported = yt8521_led_hw_is_supported,
+++		.led_hw_control_set = yt8521_led_hw_control_set,
+++		.led_hw_control_get = yt8521_led_hw_control_get,
++ 	},
++ 	{
++ 		PHY_ID_MATCH_EXACT(PHY_ID_YT8531S),
+-- 
+2.43.0
+

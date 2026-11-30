@@ -1,7 +1,7 @@
 From fbc5813cd8e86b599ff5ede0cc4e50d2fe6878a6 Mon Sep 17 00:00:00 2001
 From: by-ai-for-ai <noreply@by-ai-for-ai.com>
 Date: Mon, 30 Nov 2026 09:32:24 -0500
-Subject: [PATCH 08/11] Orange Pi 4 Pro: milestone 5 - PCIe/NVMe (PERST# PD22,
+Subject: [PATCH 08/15] Orange Pi 4 Pro: milestone 5 - PCIe/NVMe (PERST# PD22,
  WAKE# PD21, slot power PL3 held on)
 
 ---

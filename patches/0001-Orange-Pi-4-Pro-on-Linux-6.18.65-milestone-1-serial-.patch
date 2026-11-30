@@ -1,7 +1,7 @@
 From 03fe2fcf25897ba4f242d051f8ddf06095174710 Mon Sep 17 00:00:00 2001
 From: by-ai-for-ai <noreply@by-ai-for-ai.com>
 Date: Mon, 30 Nov 2026 06:02:27 -0500
-Subject: [PATCH 01/11] Orange Pi 4 Pro on Linux 6.18.65: milestone 1 (serial +
+Subject: [PATCH 01/15] Orange Pi 4 Pro on Linux 6.18.65: milestone 1 (serial +
  SD root) boots Ubuntu 26.04
 
 - Port 5 drivers to the syscore API of 6.18.52+ (register_syscore, data-pointer callbacks),

@@ -1,7 +1,7 @@
 From 1e7f489f8de2a2018b34a2332329df7b5e37dda2 Mon Sep 17 00:00:00 2001
 From: by-ai-for-ai <noreply@by-ai-for-ai.com>
 Date: Mon, 30 Nov 2026 09:26:04 -0500
-Subject: [PATCH 07/11] Orange Pi 4 Pro: milestone 4 - PMIC (AXP8191) with
+Subject: [PATCH 07/15] Orange Pi 4 Pro: milestone 4 - PMIC (AXP8191) with
  every rail pinned to its hand-off voltage
 
 All 40 AXP8191 regulators get min = max = the voltage they have at firmware hand-off

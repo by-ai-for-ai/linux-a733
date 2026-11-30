@@ -1,0 +1,61 @@
+From d2463a6390cf8718f3a3e5dfae30f2e860cdb9e9 Mon Sep 17 00:00:00 2001
+From: by-ai-for-ai <noreply@by-ai-for-ai.com>
+Date: Mon, 30 Nov 2026 10:01:08 -0500
+Subject: [PATCH 12/15] Orange Pi 4 Pro: milestone 7 - HDMI display (DE, HDMI,
+ VO0/1, TV0/1; same config as Orange Pi's BSP)
+
+---
+ .../linux-6.18/sun60i-a733-orangepi-4-pro.dts | 19 +------------------
+ 1 file changed, 1 insertion(+), 18 deletions(-)
+
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index 83755bc4..0b5e05dc 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -5,6 +5,7 @@
+  * and wire the SD slot identically (card detect PF6, vmmc dc1sw2, vqmmc cldo5). Board facts from Orange Pi's 6.6 DTS
+  * (linux-orangepi orange-pi-6.6-sun60iw2) and from the running board (edk2-a733 research).
+  *
++ * Milestone 7 adds HDMI display (display engine, HDMI, output paths; HDMI audio and GPU still off).
+  * Milestone 6 adds CPU frequency scaling (only the two CPU rails get a voltage range; see the block at the end).
+  * Milestone 5 adds PCIe / NVMe (bottom M.2 slot).
+  * Milestone 4 enables the PMIC driver with every rail PINNED to its hand-off voltage (see the block at the end).
+@@ -2151,13 +2152,7 @@
+ 
+ 
+ 
+-&de {
+-	status = "disabled";
+-};
+ 
+-&hdmi0 {
+-	status = "disabled";
+-};
+ 
+ &hdmi_codec {
+ 	status = "disabled";
+@@ -2175,21 +2170,9 @@
+ 	status = "disabled";
+ };
+ 
+-&tv0 {
+-	status = "disabled";
+-};
+ 
+-&tv1 {
+-	status = "disabled";
+-};
+ 
+-&vo0 {
+-	status = "disabled";
+-};
+ 
+-&vo1 {
+-	status = "disabled";
+-};
+ 
+ 
+ 
+-- 
+2.43.0
+

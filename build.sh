@@ -9,6 +9,11 @@
 #   Linux 6.18.65            https://cdn.kernel.org (SHA-256 below)
 #   alexcaoys/allwinner-bsp  A733 BSP drivers ported to 6.18, commit 656a550c (pinned)
 #   patches/                 this repository: Orange Pi 4 Pro device tree + API fixes for 6.18.46+
+#   radxa-pkg/aic8800        AIC8800 WiFi SDIO driver (GPL), commit 5562c254 (pinned)
+#   aic8800/                 this repository: its port to Linux 6.18
+#
+# WiFi/Bluetooth firmware is NOT built or shipped here (it is not GPL); the edk2-a733 Ubuntu images fetch it from
+# Orange Pi's public firmware repository on first boot.
 #
 # SPDX-License-Identifier: GPL-2.0
 set -euo pipefail
@@ -16,6 +21,8 @@ KVER=6.18.65
 KSHA=$(cat "$(dirname "$0")/kernel.sha256")
 BSP_URL=https://github.com/alexcaoys/allwinner-bsp.git
 BSP_COMMIT=656a550c826787e7e72fae58ca793df9e0988ac8
+AIC_URL=https://github.com/radxa-pkg/aic8800.git
+AIC_COMMIT=5562c254b0231be34588dc608ec28c4f1d613285
 LOCALVERSION=-a733
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=$HERE/work; mkdir -p "$W"; cd "$W"
@@ -62,6 +69,17 @@ M=(make -C "$K" O="$W/out" "${ARCH_ARGS[@]}" LOCALVERSION=$LOCALVERSION BSP_TOP=
 rm -rf modules
 "${M[@]}" INSTALL_MOD_PATH="$W/modules" INSTALL_MOD_STRIP=1 modules_install
 KREL=$(cat out/include/config/kernel.release)
+
+echo "== 5. AIC8800 WiFi driver (SDIO) @ ${AIC_COMMIT:0:8} + aic8800/ patches"
+if [ ! -d aic8800 ]; then
+  git clone -q "$AIC_URL" aic8800
+  git -C aic8800 checkout -q "$AIC_COMMIT"
+  for p in "$HERE"/aic8800/*.patch; do (cd aic8800/src/SDIO/driver_fw/driver/aic8800 && patch -s -p1 < "$p"); done
+fi
+AIC=$W/aic8800/src/SDIO/driver_fw/driver/aic8800
+"${M[@]}" M="$AIC" CONFIG_AIC8800_BTLPM_SUPPORT=n -j"${JOBS:-$(nproc)}" modules
+"${M[@]}" M="$AIC" CONFIG_AIC8800_BTLPM_SUPPORT=n INSTALL_MOD_PATH="$W/modules" INSTALL_MOD_STRIP=1 \
+  INSTALL_MOD_DIR=updates/aic8800 modules_install
 echo
 echo "Built $KREL"
 ls -l out/arch/arm64/boot/Image out/arch/arm64/boot/dts/allwinner/sun60i-a733-orangepi-4-pro.dtb

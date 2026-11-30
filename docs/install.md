@@ -15,12 +15,14 @@ Tested on the edk2-a733 Ubuntu 26.04 SD card image. The 5.15 kernel stays the de
 3. Append to **both** `/boot/efi/boot/grub/grub.cfg` and `/boot/efi/EFI/BOOT/grub.cfg`:
 
        menuentry "Linux 6.18 (experimental)" {
-           linux /vmlinuz-618 root=PARTUUID=<your PARTUUID> rootwait rootfstype=ext4 console=ttyS0,115200 earlycon=uart8250,mmio32,0x02500000 clk_ignore_unused pd_ignore_unused systemd.unit=multi-user.target
+           linux /vmlinuz-618 root=PARTUUID=<your PARTUUID> rootwait rootfstype=ext4 console=ttyS0,115200 earlycon=uart8250,mmio32,0x02500000 clk_ignore_unused pd_ignore_unused regulator_ignore_unused video=HDMI-A-1:e
            devicetree /opi4pro-618.dtb
        }
 
 4. Reboot, press F11 for the boot menu, choose the SD card, then pick the 6.18 entry in GRUB.
 
-`clk_ignore_unused pd_ignore_unused` keep the clocks and power domains the firmware turned on, for subsystems that have
-no driver yet. `multi-user.target` because there is no display driver yet; log in on the serial console (UART0,
-115200) or, once Ethernet works, over SSH.
+`clk_ignore_unused pd_ignore_unused regulator_ignore_unused` keep the clocks, power domains and PMIC rails the
+firmware turned on, for blocks that have no driver yet. `video=HDMI-A-1:e` forces the HDMI output on: without it the
+display driver switches HDMI off whenever the monitor drops its hot-plug signal (monitor off, switched to another
+input, behind a KVM), and the picture does not come back until reboot. With a monitor attached, its preferred mode
+(from EDID) is still used. The serial console (UART0, 115200) stays available.

@@ -1,7 +1,7 @@
 From fe042358533bb5e4a7f5054b9f68dc3dd6b228af Mon Sep 17 00:00:00 2001
 From: by-ai-for-ai <noreply@by-ai-for-ai.com>
 Date: Mon, 30 Nov 2026 06:48:21 -0500
-Subject: [PATCH 03/11] Orange Pi 4 Pro: milestone 3 - Ethernet (YT8531 PHY,
+Subject: [PATCH 03/15] Orange Pi 4 Pro: milestone 3 - Ethernet (YT8531 PHY,
  125 MHz clock out)
 
 GMAC0 with the external RGMII clock and a generic PHY at address 1 (no reset GPIO);

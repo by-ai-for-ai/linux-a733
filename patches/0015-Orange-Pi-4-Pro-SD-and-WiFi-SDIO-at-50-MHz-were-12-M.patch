@@ -1,0 +1,98 @@
+From 42534f2c0a30e04026e947de445f6477deeaaf3c Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Mon, 30 Nov 2026 11:11:41 -0500
+Subject: [PATCH 15/15] Orange Pi 4 Pro: SD and WiFi SDIO at 50 MHz (were 12
+ MHz)
+
+mmc: sunxi: store the card clock, not the doubled module clock, in ios->clock
+(patches/0106): the BSP's 2x-timing code fed the module rate back into the
+core, doubling it on every set_ios until the parent capped it.
+DT: SMHC0/1 parented to pll-peri0-400m (they are CLK_SET_RATE_NO_REPARENT and
+came up on the 24 MHz crystal).
+Verified: 400/4 = 100 MHz module, 50 MHz card on both hosts, no data errors,
+SD read 23.8 MB/s (was ~6). WiFi 16 Mbit/s down / 9 Mbit/s up (unchanged:
+not bus-bound).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../linux-6.18/sun60i-a733-orangepi-4-pro.dts | 17 ++++++++
+ patches/0106-mmc-sunxi-card-clock.patch       | 42 +++++++++++++++++++
+ 2 files changed, 59 insertions(+)
+ create mode 100644 patches/0106-mmc-sunxi-card-clock.patch
+
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index 22199243..7d4cff81 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -2949,3 +2949,20 @@
+ 	uart-has-rtscts;
+ 	status = "okay";
+ };
++
++/* ---------------- SD/SDIO clock parent ----------------
++ * The A733 SMHC module clocks are CLK_SET_RATE_NO_REPARENT and come up parented to the 24 MHz crystal, so the driver
++ * could only divide 24 MHz: both the SD card (mmc0) and the WiFi SDIO bus (mmc1) ran at 24 MHz whatever
++ * max-frequency said (clk_summary: smhc0/smhc1 24000000). Pin them to pll-peri0-400m (already running, 400 MHz);
++ * the driver's new-timing mode asks for 2x the card clock, 100 MHz = 400/4 -> 50 MHz cards. 5.15 also feeds the
++ * SMHCs from the 400/300 MHz peripheral PLL taps.
++ */
++&mmc0 {
++	assigned-clocks = <&ccu CLK_SMHC0>;
++	assigned-clock-parents = <&ccu CLK_PLL_PERI0_400M>;
++};
++
++&mmc1 {
++	assigned-clocks = <&ccu CLK_SMHC1>;
++	assigned-clock-parents = <&ccu CLK_PLL_PERI0_400M>;
++};
+diff --git a/patches/0106-mmc-sunxi-card-clock.patch b/patches/0106-mmc-sunxi-card-clock.patch
+new file mode 100644
+index 00000000..0088514b
+--- /dev/null
++++ b/patches/0106-mmc-sunxi-card-clock.patch
+@@ -0,0 +1,42 @@
++From: by-ai-for-ai <build@localhost>
++Subject: [PATCH] mmc: sunxi: store the card clock, not the module clock, in ios->clock
++
++In 2x (new) timing mode the BSP doubles the requested rate for the module
++clock, then wrote that module rate back into ios->clock. The MMC core keeps
++ios->clock and passes it in again on the next set_ios, so every call doubled
++it until the parent clock capped it: with the 24 MHz crystal as parent the
++cards ran at 12 MHz; with the 400 MHz peripheral PLL the module clock was
++left undivided and the card clock went far out of spec (data errors).
++
++Store rate >> 1 (the card clock) and report it as actual_clock.
++Verified on the Orange Pi 4 Pro: smhc0/1 = pll-peri0-400m / 4 = 100 MHz,
++card 50 MHz, SD sequential read 23.8 MB/s (bus ceiling), no data errors.
++
++---
++--- a/drivers/mmc/host/sunxi-mmc.c
+++++ b/drivers/mmc/host/sunxi-mmc.c
++@@ -860,7 +860,14 @@
++ 	     ios->bus_width == MMC_BUS_WIDTH_8))
++ 		ios->clock = rate >> 1;
++ 	else if (host->use_new_timings)
++-		ios->clock = rate;
+++		/*
+++		 * 2x timing mode: the card clock is half the module clock. ios->clock
+++		 * must hold the CARD clock - it is fed back into the next call, and
+++		 * storing the module rate doubled it on every set_ios until the
+++		 * parent's rate capped it (24 MHz crystal: card ran at 12 MHz; the
+++		 * 400 MHz PLL: 200 MHz, out of spec).
+++		 */
+++		ios->clock = rate >> 1;
++ 
++ 	/* sunxi_mmc_clk_set_phase expects the actual card clock rate */
++ 	ret = sunxi_mmc_clk_set_phase(host, ios, rate);
++@@ -884,7 +891,7 @@
++ 		return ret;
++ 
++ 	/* And we just enabled our clock back */
++-	mmc->actual_clock = rate;
+++	mmc->actual_clock = host->use_new_timings ? rate >> 1 : rate;
++ 
++ 	return 0;
++ }
+-- 
+2.43.0
+
