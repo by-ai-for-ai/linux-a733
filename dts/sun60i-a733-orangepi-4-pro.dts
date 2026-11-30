@@ -5,6 +5,7 @@
  * and wire the SD slot identically (card detect PF6, vmmc dc1sw2, vqmmc cldo5). Board facts from Orange Pi's 6.6 DTS
  * (linux-orangepi orange-pi-6.6-sun60iw2) and from the running board (edk2-a733 research).
  *
+ * Milestone 5 adds PCIe / NVMe (bottom M.2 slot).
  * Milestone 4 enables the PMIC driver with every rail PINNED to its hand-off voltage (see the block at the end).
  * Milestone 3 adds Ethernet (GMAC0, RGMII, PHY at MDIO address 1).
  * Milestone 2 adds USB (host on every port, no PMIC: fixed stubs for the 1.8 V rails USB uses).
@@ -2146,9 +2147,6 @@
 	status = "okay";
 };
 
-&pcie_rc {
-	status = "disabled";
-};
 
 
 
@@ -2741,4 +2739,57 @@
 	/* 1000 = PONLEVEL code 2, the hand-off value (0x57 = 0x56): milestone 4 changes nothing in the PMIC.
 	 * (Orange Pi's 512 = code 1 is what the vendor kernel writes; harmless, but not hand-off.) */
 	pmu_powkey_on_time = <1000>;
+};
+
+/* ---------------- milestone 5: PCIe / NVMe ---------------- */
+/ {
+	/* M.2 slot 3.3 V switch (PL3, high = on). edk2-a733 turns it on to boot from NVMe; the 6.18 PCIe driver has no
+	 * power-gpios support, so the kernel holds it on here (Orange Pi's own DTS leaves power-gpios commented out). */
+	m5_pcie_slot: m5-pcie-slot-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "pcie-slot-3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&r_pio PL 3 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+/* Orange Pi 4 Pro wiring (its BSP DTS): PERST# PD22, WAKE# PD21 (Radxa's Cubie: PE13 / PE12, slot power PE11).
+ * Supplies bldo1 (1.8 V) and dcdc1 (3.3 V) are on and pinned; the driver requests exactly those voltages. */
+&pcie_rc {
+	reset-gpios = <&pio PD 22 GPIO_ACTIVE_HIGH>;
+	wake-gpios = <&pio PD 21 GPIO_ACTIVE_HIGH>;
+	/delete-property/ power-gpios;
+	pcie1v8-supply = <&reg_bldo1>;
+	pcie3v3-supply = <&reg_dcdc1>;
+	status = "okay";
+};
+
+/* ---------------- Radxa-only GPIO outputs removed (audit 2026-11-30) ----------------
+ * Inherited from the Cubie A7A file, and commented out in Orange Pi's own DTS. On the Orange Pi 4 Pro:
+ *  - PM0 is the WiFi chip's wlan_hostwake (an INPUT to the SoC): "wifi_power_en" drove it high since milestone 1;
+ *  - PM1 is the WiFi chip's wlan_regon: owned by the WiFi driver (milestone 7), not an always-on regulator;
+ *  - PC7 (Radxa "eeprom_wp") and PJ26/PJ27 (Radxa LEDs) are not used by Orange Pi.
+ * The board's status LED is PB6 (Orange Pi's BSP DTS).
+ */
+/ {
+	/delete-node/ wifi_power_en;
+	/delete-node/ wifi_chip_en;
+	/delete-node/ eeprom-wp;
+	/delete-node/ leds;
+};
+
+/ {
+	leds {
+		compatible = "gpio-leds";
+
+		led-0 {
+			label = "status_led";
+			gpios = <&pio PB 6 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "heartbeat";
+		};
+	};
 };

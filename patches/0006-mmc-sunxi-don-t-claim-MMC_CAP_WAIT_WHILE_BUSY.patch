@@ -1,7 +1,7 @@
 From 957452390953bd1644249c0aa975af2db338c6eb Mon Sep 17 00:00:00 2001
 From: by-ai-for-ai <noreply@by-ai-for-ai.com>
 Date: Mon, 30 Nov 2026 09:01:23 -0500
-Subject: [PATCH 6/7] mmc: sunxi: don't claim MMC_CAP_WAIT_WHILE_BUSY
+Subject: [PATCH 6/9] mmc: sunxi: don't claim MMC_CAP_WAIT_WHILE_BUSY
 
 0104-mmc.patch added MMC_CAP_WAIT_WHILE_BUSY to the mainline sunxi-mmc host, but the
 driver has no busy handling for R1B commands (the vendor driver sets the controller's

@@ -1,0 +1,66 @@
+From fbc5813cd8e86b599ff5ede0cc4e50d2fe6878a6 Mon Sep 17 00:00:00 2001
+From: by-ai-for-ai <noreply@by-ai-for-ai.com>
+Date: Mon, 30 Nov 2026 09:32:24 -0500
+Subject: [PATCH 8/9] Orange Pi 4 Pro: milestone 5 - PCIe/NVMe (PERST# PD22,
+ WAKE# PD21, slot power PL3 held on)
+
+---
+ .../linux-6.18/sun60i-a733-orangepi-4-pro.dts | 31 +++++++++++++++++--
+ 1 file changed, 28 insertions(+), 3 deletions(-)
+
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index c3041235..73903d83 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -5,6 +5,7 @@
+  * and wire the SD slot identically (card detect PF6, vmmc dc1sw2, vqmmc cldo5). Board facts from Orange Pi's 6.6 DTS
+  * (linux-orangepi orange-pi-6.6-sun60iw2) and from the running board (edk2-a733 research).
+  *
++ * Milestone 5 adds PCIe / NVMe (bottom M.2 slot).
+  * Milestone 4 enables the PMIC driver with every rail PINNED to its hand-off voltage (see the block at the end).
+  * Milestone 3 adds Ethernet (GMAC0, RGMII, PHY at MDIO address 1).
+  * Milestone 2 adds USB (host on every port, no PMIC: fixed stubs for the 1.8 V rails USB uses).
+@@ -2146,9 +2147,6 @@
+ 	status = "okay";
+ };
+ 
+-&pcie_rc {
+-	status = "disabled";
+-};
+ 
+ 
+ 
+@@ -2742,3 +2740,30 @@
+ 	 * (Orange Pi's 512 = code 1 is what the vendor kernel writes; harmless, but not hand-off.) */
+ 	pmu_powkey_on_time = <1000>;
+ };
++
++/* ---------------- milestone 5: PCIe / NVMe ---------------- */
++/ {
++	/* M.2 slot 3.3 V switch (PL3, high = on). edk2-a733 turns it on to boot from NVMe; the 6.18 PCIe driver has no
++	 * power-gpios support, so the kernel holds it on here (Orange Pi's own DTS leaves power-gpios commented out). */
++	m5_pcie_slot: m5-pcie-slot-3v3 {
++		compatible = "regulator-fixed";
++		regulator-name = "pcie-slot-3v3";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpio = <&r_pio PL 3 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		regulator-always-on;
++		regulator-boot-on;
++	};
++};
++
++/* Orange Pi 4 Pro wiring (its BSP DTS): PERST# PD22, WAKE# PD21 (Radxa's Cubie: PE13 / PE12, slot power PE11).
++ * Supplies bldo1 (1.8 V) and dcdc1 (3.3 V) are on and pinned; the driver requests exactly those voltages. */
++&pcie_rc {
++	reset-gpios = <&pio PD 22 GPIO_ACTIVE_HIGH>;
++	wake-gpios = <&pio PD 21 GPIO_ACTIVE_HIGH>;
++	/delete-property/ power-gpios;
++	pcie1v8-supply = <&reg_bldo1>;
++	pcie3v3-supply = <&reg_dcdc1>;
++	status = "okay";
++};
+-- 
+2.43.0
+

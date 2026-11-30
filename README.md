@@ -15,7 +15,7 @@ switches on the Ethernet PHY's power (AXP8191 DC1SW1), which no kernel other tha
 | 3 | Ethernet: Motorcomm YT8531, 1 Gbps (needs **edk2-a733 v0.6.2+**, which powers the PHY) | ✅ 2026-11-30 |
 | 4 | PMIC (AXP8191) driver; every rail pinned to its firmware hand-off voltage (verified register-for-register) | ✅ 2026-11-30 |
 | 5 | HDMI / display, GPU | planned |
-| 6 | PCIe / NVMe | planned |
+| 6 | PCIe / NVMe: Gen3 x1, NVMe at ~620 MB/s (the firmware hands the link over trained) | ✅ 2026-11-30 |
 | 7 | WiFi / Bluetooth (AIC8800), CPU frequency scaling | planned |
 
 The kernel never changes a voltage: the PMIC driver runs, but every AXP8191 rail is pinned (min = max) to the voltage it
@@ -52,12 +52,16 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
 
 ### Known issues
 
-- No display, PCIe/NVMe, WiFi/Bluetooth or CPU frequency scaling yet (see the milestones). Boot with `cpufreq.off=1`.
+- No display, WiFi/Bluetooth or CPU frequency scaling yet (see the milestones). Boot with `cpufreq.off=1`.
 - SD runs at 3.3 V / 50 MHz without UHS until the PMIC milestone (writes ~5 MB/s).
 - The Ethernet jack shows one LED instead of two (the vendor driver programs the YT8531 LED registers).
 
 ### Fixes in the patches beyond the board support
 
+- Board GPIOs: Radxa's file drives PM0 high as "wifi_power_en"; on the Orange Pi 4 Pro PM0 is the WiFi chip's host-wake
+  **input**. Removed, with the other Radxa-only outputs (PM1, PC7, PJ26/27); every remaining output matches Orange Pi's
+  wiring. Status LED is PB6 (heartbeat). The M.2 slot power (PL3) is held on by a fixed regulator, since the 6.18
+  PCIe driver has no power-gpios support.
 - `mmc: sunxi`: the BSP's MMC patch claimed `MMC_CAP_WAIT_WHILE_BUSY` without any busy handling, so erases (TRIM)
   returned early and the next command hit a busy card (`mmc_erase: group start error -110`, data errors, root
   remounted read-only during Ubuntu's weekly `fstrim`). Dropped, as upstream does; tested with a 12 GiB trim, 0 errors.

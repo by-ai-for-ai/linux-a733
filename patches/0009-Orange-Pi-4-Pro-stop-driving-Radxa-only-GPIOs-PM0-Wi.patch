@@ -1,0 +1,52 @@
+From 663564deb4fb2b82a7f802902aff9bf53fccdea0 Mon Sep 17 00:00:00 2001
+From: by-ai-for-ai <noreply@by-ai-for-ai.com>
+Date: Mon, 30 Nov 2026 09:34:35 -0500
+Subject: [PATCH 9/9] Orange Pi 4 Pro: stop driving Radxa-only GPIOs (PM0 WiFi
+ host-wake was driven high)
+
+Audit of every GPIO the board DT drives, against Orange Pi's BSP DTS (which comments these
+out): PM0 is the AIC8800 wlan_hostwake INPUT but 'wifi_power_en' drove it high since
+milestone 1; PM1 is wlan_regon (WiFi driver's job); PC7 'eeprom_wp' and PJ26/PJ27 LEDs are
+Radxa-only. Removed; status LED is PB6 (heartbeat) as on Orange Pi. Remaining outputs
+(PB7, PB8, PL3, PD21, PD22) all match Orange Pi wiring.
+---
+ .../linux-6.18/sun60i-a733-orangepi-4-pro.dts | 26 +++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index 73903d83..c2fd97e9 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -2767,3 +2767,29 @@
+ 	pcie3v3-supply = <&reg_dcdc1>;
+ 	status = "okay";
+ };
++
++/* ---------------- Radxa-only GPIO outputs removed (audit 2026-11-30) ----------------
++ * Inherited from the Cubie A7A file, and commented out in Orange Pi's own DTS. On the Orange Pi 4 Pro:
++ *  - PM0 is the WiFi chip's wlan_hostwake (an INPUT to the SoC): "wifi_power_en" drove it high since milestone 1;
++ *  - PM1 is the WiFi chip's wlan_regon: owned by the WiFi driver (milestone 7), not an always-on regulator;
++ *  - PC7 (Radxa "eeprom_wp") and PJ26/PJ27 (Radxa LEDs) are not used by Orange Pi.
++ * The board's status LED is PB6 (Orange Pi's BSP DTS).
++ */
++/ {
++	/delete-node/ wifi_power_en;
++	/delete-node/ wifi_chip_en;
++	/delete-node/ eeprom-wp;
++	/delete-node/ leds;
++};
++
++/ {
++	leds {
++		compatible = "gpio-leds";
++
++		led-0 {
++			label = "status_led";
++			gpios = <&pio PB 6 GPIO_ACTIVE_HIGH>;
++			linux,default-trigger = "heartbeat";
++		};
++	};
++};
+-- 
+2.43.0
+
