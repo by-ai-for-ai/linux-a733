@@ -5,6 +5,7 @@
  * and wire the SD slot identically (card detect PF6, vmmc dc1sw2, vqmmc cldo5). Board facts from Orange Pi's 6.6 DTS
  * (linux-orangepi orange-pi-6.6-sun60iw2) and from the running board (edk2-a733 research).
  *
+ * Milestone 4 enables the PMIC driver with every rail PINNED to its hand-off voltage (see the block at the end).
  * Milestone 3 adds Ethernet (GMAC0, RGMII, PHY at MDIO address 1).
  * Milestone 2 adds USB (host on every port, no PMIC: fixed stubs for the 1.8 V rails USB uses).
  * Milestone 1 is deliberately minimal and SAFE:
@@ -2129,9 +2130,6 @@
 	};
 };
 
-&pmu0 {
-	status = "disabled";	/* milestone 1: no PMIC writes */
-};
 
 &mmc0 {
 	/* Card detect is ACTIVE HIGH on the Orange Pi 4 Pro (Radxa's Cubie is active low): with a card inserted PF6
@@ -2416,4 +2414,331 @@
 	 * table that is RXC delay 1.9 ns + 0 and 150 ps of TX delay. */
 	rx-internal-delay-ps = <1900>;
 	tx-internal-delay-ps = <150>;
+};
+
+/* ---------------- milestone 4: PMIC (AXP8191) ----------------
+ * Every rail is PINNED to the voltage it has when the firmware hands over (min = max), so Linux can switch rails
+ * but can never change a voltage. always-on = exactly the rails that are on at hand-off (dc1sw1 is switched on by
+ * edk2-a733 v0.6.2). Captured on the board 2026-11-30 (AXP8191 regs 0x10-0x3F read over I2C under 6.18, no PMIC
+ * driver) and cross-checked against the vendor 5.15 kernel's live rail table: every LDO voltage matches; the only
+ * rail 5.15 adds is bldo4 (audio codec, unused) - left off here. cldo5 stays 1.8 V: it also feeds the USB3/PCIe
+ * PHY's 1.8 V, so it must never be used as an SD vqmmc that switches to 3.3 V (Radxa's file does that).
+ */
+&reg_dcdc1 {	/* 3300 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
+	regulator-name = "axp8191-dcdc1";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_dcdc2 {	/* 800 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
+	regulator-name = "axp8191-dcdc2";
+	regulator-min-microvolt = <800000>;
+	regulator-max-microvolt = <800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_dcdc3 {	/* 800 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
+	regulator-name = "axp8191-dcdc3";
+	regulator-min-microvolt = <800000>;
+	regulator-max-microvolt = <800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_dcdc4 {	/* 800 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
+	regulator-name = "axp8191-dcdc4";
+	regulator-min-microvolt = <800000>;
+	regulator-max-microvolt = <800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_dcdc5 {	/* 800 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
+	regulator-name = "axp8191-dcdc5";
+	regulator-min-microvolt = <800000>;
+	regulator-max-microvolt = <800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_dcdc6 {	/* 560 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
+	regulator-name = "axp8191-dcdc6";
+	regulator-min-microvolt = <560000>;
+	regulator-max-microvolt = <560000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_dcdc7 {	/* 1080 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
+	regulator-name = "axp8191-dcdc7";
+	regulator-min-microvolt = <1080000>;
+	regulator-max-microvolt = <1080000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_dcdc8 {	/* 3100 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
+	regulator-name = "axp8191-dcdc8";
+	regulator-min-microvolt = <3100000>;
+	regulator-max-microvolt = <3100000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_dcdc9 {	/* 1240 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
+	regulator-name = "axp8191-dcdc9";
+	regulator-min-microvolt = <1240000>;
+	regulator-max-microvolt = <1240000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_aldo1 {	/* 3300 mV, ON at hand-off (hand-off register) */
+	regulator-name = "axp8191-aldo1";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_aldo2 {	/* 2800 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-aldo2";
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <2800000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_aldo3 {	/* 2800 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-aldo3";
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <2800000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_aldo4 {	/* 2800 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-aldo4";
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <2800000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_aldo5 {	/* 3300 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-aldo5";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_aldo6 {	/* 1800 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-aldo6";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_bldo1 {	/* 1800 mV, ON at hand-off (hand-off register) */
+	regulator-name = "axp8191-bldo1";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_bldo2 {	/* 1800 mV, ON at hand-off (hand-off register) */
+	regulator-name = "axp8191-bldo2";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_bldo3 {	/* 1200 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-bldo3";
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_bldo4 {	/* 1800 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-bldo4";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_bldo5 {	/* 1800 mV, ON at hand-off (hand-off register) */
+	regulator-name = "axp8191-bldo5";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_cldo1 {	/* 1800 mV, ON at hand-off (hand-off register) */
+	regulator-name = "axp8191-cldo1";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_cldo2 {	/* 1800 mV, ON at hand-off (hand-off register) */
+	regulator-name = "axp8191-cldo2";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_cldo3 {	/* 1800 mV, ON at hand-off (hand-off register) */
+	regulator-name = "axp8191-cldo3";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_cldo4 {	/* 1800 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-cldo4";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_cldo5 {	/* 1800 mV, ON at hand-off (hand-off register) */
+	regulator-name = "axp8191-cldo5";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_dldo1 {	/* 1800 mV, ON at hand-off (hand-off register) */
+	regulator-name = "axp8191-dldo1";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_dldo2 {	/* 3300 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-dldo2";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_dldo3 {	/* 2800 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-dldo3";
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <2800000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_dldo4 {	/* 3300 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-dldo4";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_dldo5 {	/* 2800 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-dldo5";
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <2800000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_dldo6 {	/* 2500 mV, ON at hand-off (hand-off register) */
+	regulator-name = "axp8191-dldo6";
+	regulator-min-microvolt = <2500000>;
+	regulator-max-microvolt = <2500000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_eldo1 {	/* 1075 mV, ON at hand-off (hand-off register) */
+	regulator-name = "axp8191-eldo1";
+	regulator-min-microvolt = <1075000>;
+	regulator-max-microvolt = <1075000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_eldo2 {	/* 800 mV, ON at hand-off (hand-off register) */
+	regulator-name = "axp8191-eldo2";
+	regulator-min-microvolt = <800000>;
+	regulator-max-microvolt = <800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_eldo3 {	/* 1200 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-eldo3";
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_eldo4 {	/* 1200 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-eldo4";
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_eldo5 {	/* 1200 mV, off at hand-off (hand-off register) */
+	regulator-name = "axp8191-eldo5";
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_eldo6 {	/* 800 mV, ON at hand-off (hand-off register) */
+	regulator-name = "axp8191-eldo6";
+	regulator-min-microvolt = <800000>;
+	regulator-max-microvolt = <800000>;
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_dc1sw1 {	/* switch on dcdc1 (3.3 V), ON at hand-off */
+	regulator-name = "axp8191-dc1sw1";
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&reg_dc1sw2 {	/* switch on dcdc1 (3.3 V), ON at hand-off */
+	regulator-name = "axp8191-dc1sw2";
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+/* Orange Pi's power-button settings (its BSP DTS), not Radxa's */
+&powerkey1 {
+	pmu_powkey_off_en = <1>;
+	pmu_powkey_off_func = <0>;
+	pmu_powkey_off_time = <6000>;
+	pmu_powkey_long_time = <1500>;
+	/* 1000 = PONLEVEL code 2, the hand-off value (0x57 = 0x56): milestone 4 changes nothing in the PMIC.
+	 * (Orange Pi's 512 = code 1 is what the vendor kernel writes; harmless, but not hand-off.) */
+	pmu_powkey_on_time = <1000>;
 };

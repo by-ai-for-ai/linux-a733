@@ -13,13 +13,15 @@ switches on the Ethernet PHY's power (AXP8191 DC1SW1), which no kernel other tha
 | 1 | Serial console, SD card root, 8 CPUs, 4 GB, Ubuntu 26.04 userspace (systemd, no failed units) | ✅ 2026-11-30 |
 | 2 | USB: USB 3.1 (xHCI), USB 2 (EHCI/OHCI), the on-board hub, keyboard | ✅ 2026-11-30 |
 | 3 | Ethernet: Motorcomm YT8531, 1 Gbps (needs **edk2-a733 v0.6.2+**, which powers the PHY) | ✅ 2026-11-30 |
-| 4 | PMIC (AXP8191) with rail settings matched to the vendor kernel's live values | planned |
+| 4 | PMIC (AXP8191) driver; every rail pinned to its firmware hand-off voltage (verified register-for-register) | ✅ 2026-11-30 |
 | 5 | HDMI / display, GPU | planned |
 | 6 | PCIe / NVMe | planned |
 | 7 | WiFi / Bluetooth (AIC8800), CPU frequency scaling | planned |
 
-Until the PMIC milestone, the kernel never changes a voltage: the device tree describes the rails the firmware already
-turned on as fixed regulators, and the SD card runs without UHS (no 1.8 V switch).
+The kernel never changes a voltage: the PMIC driver runs, but every AXP8191 rail is pinned (min = max) to the voltage it
+has when the firmware hands over, measured on the board and checked against the vendor kernel. After the driver loads,
+all 52 PMIC control registers are byte-identical to hand-off. `cldo5` stays 1.8 V: it also feeds the USB3/PCIe PHY, so
+it is never used as a switching SD signalling supply. The SD card runs at 3.3 V without UHS for now.
 
 ## How it is built
 
@@ -50,13 +52,15 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
 
 ### Known issues
 
-- **SD card TRIM/erase times out** on this kernel (`mmc_erase: group start error -110`, data errors while it runs).
-  Ubuntu's weekly `fstrim` triggers it, typically right after the clock is first set from the network. Stop-gap
-  until the driver is fixed: `sudo systemctl mask fstrim.timer`. The vendor 5.15 kernel trims this card fine.
-- No PMIC driver, display, PCIe/NVMe, WiFi/Bluetooth or CPU frequency scaling yet (see the milestones).
+- No display, PCIe/NVMe, WiFi/Bluetooth or CPU frequency scaling yet (see the milestones). Boot with `cpufreq.off=1`.
+- SD runs at 3.3 V / 50 MHz without UHS until the PMIC milestone (writes ~5 MB/s).
+- The Ethernet jack shows one LED instead of two (the vendor driver programs the YT8531 LED registers).
 
 ### Fixes in the patches beyond the board support
 
+- `mmc: sunxi`: the BSP's MMC patch claimed `MMC_CAP_WAIT_WHILE_BUSY` without any busy handling, so erases (TRIM)
+  returned early and the next command hit a busy card (`mmc_erase: group start error -110`, data errors, root
+  remounted read-only during Ubuntu's weekly `fstrim`). Dropped, as upstream does; tested with a 12 GiB trim, 0 errors.
 - `usb: sunxi usbc0`: the vendor driver wrote a 35-byte status message into the sysfs write buffer of
   `otg_role` (16 bytes for `usb_host`), corrupting the kernel heap on every write. Found with `slub_debug`.
 - Ethernet: the YT8531 must output 125 MHz for the MAC's TX clock, and needs its RGMII delays set explicitly

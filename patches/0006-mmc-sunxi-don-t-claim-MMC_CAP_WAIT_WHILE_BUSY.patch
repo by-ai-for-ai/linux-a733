@@ -1,0 +1,33 @@
+From 957452390953bd1644249c0aa975af2db338c6eb Mon Sep 17 00:00:00 2001
+From: by-ai-for-ai <noreply@by-ai-for-ai.com>
+Date: Mon, 30 Nov 2026 09:01:23 -0500
+Subject: [PATCH 6/7] mmc: sunxi: don't claim MMC_CAP_WAIT_WHILE_BUSY
+
+0104-mmc.patch added MMC_CAP_WAIT_WHILE_BUSY to the mainline sunxi-mmc host, but the
+driver has no busy handling for R1B commands (the vendor driver sets the controller's
+R1B busy-detect bit and waits up to 600 s). With the capability set and no
+max_busy_timeout, the MMC core issues whole-device erases and expects the host to wait;
+it returns at once, the next ERASE_WR_BLK_START hits a busy card and fails with -110,
+followed by data errors (seen on every fstrim of a 128 GB SDXC card). Upstream mainline
+does not set this flag; without it the core polls busy through card_busy().
+---
+ patches/0104-mmc.patch | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/patches/0104-mmc.patch b/patches/0104-mmc.patch
+index 13dbd0bc..0ce189c9 100644
+--- a/patches/0104-mmc.patch
++++ b/patches/0104-mmc.patch
+@@ -241,8 +241,7 @@ index 8dbcff53a631..36c38597a070 100644
+  	mmc->f_min		=   400000;
+  	mmc->f_max		= 52000000;
+  	mmc->caps	       |= MMC_CAP_MMC_HIGHSPEED | MMC_CAP_SD_HIGHSPEED |
+--				  MMC_CAP_SDIO_IRQ;
+-+				  MMC_CAP_SDIO_IRQ | MMC_CAP_WAIT_WHILE_BUSY;
++ 				  MMC_CAP_SDIO_IRQ;
+  
+  	/*
+  	 * Some H5 devices do not have signal traces precise enough to
+-- 
+2.43.0
+

@@ -1,7 +1,7 @@
 From e9258d25506ea20aff609680953d50ce36301f07 Mon Sep 17 00:00:00 2001
 From: by-ai-for-ai <noreply@by-ai-for-ai.com>
 Date: Mon, 30 Nov 2026 06:09:32 -0500
-Subject: [PATCH 2/5] Orange Pi 4 Pro: milestone 2 - USB (all host ports)
+Subject: [PATCH 2/7] Orange Pi 4 Pro: milestone 2 - USB (all host ports)
 
 usb0 VBUS has no switch, usb1 VBUS is PB7 active low, on-board hub power PB8 as an
 always-on regulator; Type-C forced to host (OTG detection needs the PMIC); fixed

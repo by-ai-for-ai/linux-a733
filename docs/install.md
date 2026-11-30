@@ -15,7 +15,7 @@ Tested on the edk2-a733 Ubuntu 26.04 SD card image. The 5.15 kernel stays the de
 3. Append to **both** `/boot/efi/boot/grub/grub.cfg` and `/boot/efi/EFI/BOOT/grub.cfg`:
 
        menuentry "Linux 6.18 (experimental)" {
-           linux /vmlinuz-618 root=PARTUUID=<your PARTUUID> rootwait rootfstype=ext4 console=ttyS0,115200 earlycon=uart8250,mmio32,0x02500000 clk_ignore_unused pd_ignore_unused systemd.unit=multi-user.target
+           linux /vmlinuz-618 root=PARTUUID=<your PARTUUID> rootwait rootfstype=ext4 console=ttyS0,115200 earlycon=uart8250,mmio32,0x02500000 clk_ignore_unused pd_ignore_unused cpufreq.off=1 systemd.unit=multi-user.target
            devicetree /opi4pro-618.dtb
        }
 

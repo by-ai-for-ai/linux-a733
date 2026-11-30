@@ -1,7 +1,7 @@
 From fdcdc9528dc140863d6612a1808764e87db02858 Mon Sep 17 00:00:00 2001
 From: by-ai-for-ai <noreply@by-ai-for-ai.com>
 Date: Mon, 30 Nov 2026 08:01:27 -0500
-Subject: [PATCH 5/5] Orange Pi 4 Pro: Ethernet RGMII delays (rgmii-id, rx 1900
+Subject: [PATCH 5/7] Orange Pi 4 Pro: Ethernet RGMII delays (rgmii-id, rx 1900
  ps, tx 150 ps)
 
 Plain "rgmii" makes the mainline YT8531 driver zero the PHY's internal delays, which broke
