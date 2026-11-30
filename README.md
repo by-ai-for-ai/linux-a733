@@ -5,11 +5,14 @@ Ubuntu 26.04 through the [edk2-a733](https://github.com/by-ai-for-ai/edk2-a733) 
 
 **Status: experimental, being brought up one subsystem at a time.** Tested on an Orange Pi 4 Pro (4 GB).
 
+**Requires [edk2-a733 v0.6.2](https://github.com/by-ai-for-ai/edk2-a733/releases/tag/v0.6.2) or later**: the firmware
+switches on the Ethernet PHY's power (AXP8191 DC1SW1), which no kernel other than the vendor 5.15 one does.
+
 | Milestone | What | Status |
 |---|---|---|
 | 1 | Serial console, SD card root, 8 CPUs, 4 GB, Ubuntu 26.04 userspace (systemd, no failed units) | ✅ 2026-11-30 |
 | 2 | USB: USB 3.1 (xHCI), USB 2 (EHCI/OHCI), the on-board hub, keyboard | ✅ 2026-11-30 |
-| 3 | Ethernet | next |
+| 3 | Ethernet: Motorcomm YT8531, 1 Gbps (needs **edk2-a733 v0.6.2+**, which powers the PHY) | ✅ 2026-11-30 |
 | 4 | PMIC (AXP8191) with rail settings matched to the vendor kernel's live values | planned |
 | 5 | HDMI / display, GPU | planned |
 | 6 | PCIe / NVMe | planned |
@@ -44,6 +47,20 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
   The first boot waited forever for its root filesystem until this was fixed.
 - **USB VBUS**: usb0 has no switch (always 5 V); usb1 is switched by **PB7, active low**; the on-board USB hub is
   powered by **PB8** (high = on).
+
+### Known issues
+
+- **SD card TRIM/erase times out** on this kernel (`mmc_erase: group start error -110`, data errors while it runs).
+  Ubuntu's weekly `fstrim` triggers it, typically right after the clock is first set from the network. Stop-gap
+  until the driver is fixed: `sudo systemctl mask fstrim.timer`. The vendor 5.15 kernel trims this card fine.
+- No PMIC driver, display, PCIe/NVMe, WiFi/Bluetooth or CPU frequency scaling yet (see the milestones).
+
+### Fixes in the patches beyond the board support
+
+- `usb: sunxi usbc0`: the vendor driver wrote a 35-byte status message into the sysfs write buffer of
+  `otg_role` (16 bytes for `usb_host`), corrupting the kernel heap on every write. Found with `slub_debug`.
+- Ethernet: the YT8531 must output 125 MHz for the MAC's TX clock, and needs its RGMII delays set explicitly
+  (`rgmii-id`, rx 1900 ps, tx 150 ps: the values measured under the vendor kernel).
 
 ## Install (testers)
 
