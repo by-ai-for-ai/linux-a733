@@ -1,0 +1,62 @@
+From 4de233f46779880a3b76a3efd1622aa0bf2bca98 Mon Sep 17 00:00:00 2001
+From: by-ai-for-ai <noreply@by-ai-for-ai.com>
+Date: Mon, 30 Nov 2026 09:46:56 -0500
+Subject: [PATCH 10/11] Orange Pi 4 Pro: milestone 6 - CPU frequency scaling
+ (dcdc5 800-1000 mV, dcdc3 800-1050 mV)
+
+Only the two CPU rails get a voltage range, exactly the 26m-vf0400 OPP table this chip uses
+(same efuse + 26 MHz DCXO selection as the vendor 5.15 driver; table identical to Orange
+Pi's 5.15 one). Floor = 800 mV = hand-off. DSU has its own PLL (780 MHz @ 800 mV) and DSU
+scaling stays off. powersave/userspace governors built in so the first boot can start at
+the lowest OPP (cpufreq.default_governor=powersave).
+---
+ configs/linux-6.18/defconfig                   |  2 ++
+ .../linux-6.18/sun60i-a733-orangepi-4-pro.dts  | 18 ++++++++++++++++++
+ 2 files changed, 20 insertions(+)
+
+diff --git a/configs/linux-6.18/defconfig b/configs/linux-6.18/defconfig
+index 5dbd15f5..040a3868 100644
+--- a/configs/linux-6.18/defconfig
++++ b/configs/linux-6.18/defconfig
+@@ -1207,3 +1207,5 @@ CONFIG_PANIC_ON_OOPS=y
+ # CONFIG_FTRACE is not set
+ # CONFIG_STRICT_DEVMEM is not set
+ CONFIG_MOTORCOMM_PHY=y
++CONFIG_CPU_FREQ_GOV_POWERSAVE=y
++CONFIG_CPU_FREQ_GOV_USERSPACE=y
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index c2fd97e9..fcaa4037 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -5,6 +5,7 @@
+  * and wire the SD slot identically (card detect PF6, vmmc dc1sw2, vqmmc cldo5). Board facts from Orange Pi's 6.6 DTS
+  * (linux-orangepi orange-pi-6.6-sun60iw2) and from the running board (edk2-a733 research).
+  *
++ * Milestone 6 adds CPU frequency scaling (only the two CPU rails get a voltage range; see the block at the end).
+  * Milestone 5 adds PCIe / NVMe (bottom M.2 slot).
+  * Milestone 4 enables the PMIC driver with every rail PINNED to its hand-off voltage (see the block at the end).
+  * Milestone 3 adds Ethernet (GMAC0, RGMII, PHY at MDIO address 1).
+@@ -2793,3 +2794,20 @@
+ 		};
+ 	};
+ };
++
++/* ---------------- milestone 6: CPU frequency scaling ----------------
++ * The only two rails allowed to change voltage, and only within the OPP table this chip uses (cpufreq-nvmem picks
++ * "26m-vf0400" from the efuse; the table is identical to Orange Pi's own 5.15 one):
++ *   little cluster (cpu0-5) + DSU: dcdc5, 416-1794 MHz at 800-1000 mV;  big cluster (cpu6-7): dcdc3, 416-2002 MHz at
++ *   800-1050 mV. The floor is 800 mV = the hand-off voltage, so scaling can never go below what the board boots at.
++ * DSU frequency scaling stays off (the DSU keeps its boot clock at a voltage the floor already satisfies).
++ */
++&reg_dcdc5 {
++	regulator-min-microvolt = <800000>;
++	regulator-max-microvolt = <1000000>;
++};
++
++&reg_dcdc3 {
++	regulator-min-microvolt = <800000>;
++	regulator-max-microvolt = <1050000>;
++};
+-- 
+2.43.0
+

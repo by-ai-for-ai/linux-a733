@@ -1,8 +1,8 @@
 From 663564deb4fb2b82a7f802902aff9bf53fccdea0 Mon Sep 17 00:00:00 2001
 From: by-ai-for-ai <noreply@by-ai-for-ai.com>
 Date: Mon, 30 Nov 2026 09:34:35 -0500
-Subject: [PATCH 9/9] Orange Pi 4 Pro: stop driving Radxa-only GPIOs (PM0 WiFi
- host-wake was driven high)
+Subject: [PATCH 09/11] Orange Pi 4 Pro: stop driving Radxa-only GPIOs (PM0
+ WiFi host-wake was driven high)
 
 Audit of every GPIO the board DT drives, against Orange Pi's BSP DTS (which comments these
 out): PM0 is the AIC8800 wlan_hostwake INPUT but 'wifi_power_en' drove it high since

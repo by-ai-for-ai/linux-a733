@@ -16,7 +16,8 @@ switches on the Ethernet PHY's power (AXP8191 DC1SW1), which no kernel other tha
 | 4 | PMIC (AXP8191) driver; every rail pinned to its firmware hand-off voltage (verified register-for-register) | ✅ 2026-11-30 |
 | 5 | HDMI / display, GPU | planned |
 | 6 | PCIe / NVMe: Gen3 x1, NVMe at ~620 MB/s (the firmware hands the link over trained) | ✅ 2026-11-30 |
-| 7 | WiFi / Bluetooth (AIC8800), CPU frequency scaling | planned |
+| 7 | CPU frequency scaling: little 416-1794 MHz, big up to 2002 MHz; voltages verified at every step | ✅ 2026-11-30 |
+| 8 | WiFi / Bluetooth (AIC8800) | planned |
 
 The kernel never changes a voltage: the PMIC driver runs, but every AXP8191 rail is pinned (min = max) to the voltage it
 has when the firmware hands over, measured on the board and checked against the vendor kernel. After the driver loads,
@@ -52,12 +53,16 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
 
 ### Known issues
 
-- No display, WiFi/Bluetooth or CPU frequency scaling yet (see the milestones). Boot with `cpufreq.off=1`.
+- No display or WiFi/Bluetooth yet (see the milestones).
 - SD runs at 3.3 V / 50 MHz without UHS until the PMIC milestone (writes ~5 MB/s).
 - The Ethernet jack shows one LED instead of two (the vendor driver programs the YT8531 LED registers).
 
 ### Fixes in the patches beyond the board support
 
+- CPU frequency tables: this board has a 26 MHz crystal, so the voltage column is `26m-vf0400` (identical to Orange
+  Pi's own 5.15 tables). The SoC tables also contain 24 MHz-only points with 0 uV in that column, which the OPP core
+  kept as real operating points (e.g. 1800 MHz "at 0 V"); they are deleted, so every point carries its voltage.
+  Only the two CPU rails may change voltage, within the table (800-1000 mV little, 800-1050 mV big).
 - Board GPIOs: Radxa's file drives PM0 high as "wifi_power_en"; on the Orange Pi 4 Pro PM0 is the WiFi chip's host-wake
   **input**. Removed, with the other Radxa-only outputs (PM1, PC7, PJ26/27); every remaining output matches Orange Pi's
   wiring. Status LED is PB6 (heartbeat). The M.2 slot power (PL3) is held on by a fixed regulator, since the 6.18
