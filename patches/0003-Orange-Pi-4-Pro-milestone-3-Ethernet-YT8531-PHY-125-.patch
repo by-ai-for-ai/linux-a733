@@ -1,0 +1,87 @@
+From fe042358533bb5e4a7f5054b9f68dc3dd6b228af Mon Sep 17 00:00:00 2001
+From: by-ai-for-ai <noreply@by-ai-for-ai.com>
+Date: Mon, 30 Nov 2026 06:48:21 -0500
+Subject: [PATCH 3/5] Orange Pi 4 Pro: milestone 3 - Ethernet (YT8531 PHY, 125
+ MHz clock out)
+
+GMAC0 with the external RGMII clock and a generic PHY at address 1 (no reset GPIO);
+the PHY's 3.3 V (AXP8191 dc1sw1) is OFF at hand-off and must be switched on first
+(edk2-a733 v0.6.2). The YT8531 must output 125 MHz for the MAC's TX clock
+(motorcomm,clk-out-frequency-hz; mainline defaults to off): without it RX works and
+nothing is transmitted. CONFIG_MOTORCOMM_PHY=y.
+Tested 2026-11-30 with dc1sw1 switched on by hand: link up 1 Gbps/Full, RX works.
+Open: a heap corruption ('(disabl' over a slab freelist pointer) panicked one boot.
+---
+ configs/linux-6.18/defconfig                  |  1 +
+ .../linux-6.18/sun60i-a733-orangepi-4-pro.dts | 35 +++++++++++++++++--
+ 2 files changed, 33 insertions(+), 3 deletions(-)
+
+diff --git a/configs/linux-6.18/defconfig b/configs/linux-6.18/defconfig
+index 1bcafb08..5dbd15f5 100644
+--- a/configs/linux-6.18/defconfig
++++ b/configs/linux-6.18/defconfig
+@@ -1206,3 +1206,4 @@ CONFIG_KASAN_HW_TAGS=y
+ CONFIG_PANIC_ON_OOPS=y
+ # CONFIG_FTRACE is not set
+ # CONFIG_STRICT_DEVMEM is not set
++CONFIG_MOTORCOMM_PHY=y
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index 3c7cda68..08f03381 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -5,6 +5,7 @@
+  * and wire the SD slot identically (card detect PF6, vmmc dc1sw2, vqmmc cldo5). Board facts from Orange Pi's 6.6 DTS
+  * (linux-orangepi orange-pi-6.6-sun60iw2) and from the running board (edk2-a733 research).
+  *
++ * Milestone 3 adds Ethernet (GMAC0, RGMII, PHY at MDIO address 1).
+  * Milestone 2 adds USB (host on every port, no PMIC: fixed stubs for the 1.8 V rails USB uses).
+  * Milestone 1 is deliberately minimal and SAFE:
+  *  - the PMIC driver is OFF: no rail is touched; the SD slot uses fixed regulators that only describe the 3.3 V the
+@@ -2152,9 +2153,6 @@
+ };
+ 
+ 
+-&gmac0 {
+-	status = "disabled";
+-};
+ 
+ &de {
+ 	status = "disabled";
+@@ -2380,3 +2378,34 @@
+ 	usb_detect_type = <0x0>;
+ 	detvbus_io-supply = <&m2_cldo1_1v8>;
+ };
++
++/* ---------------- milestone 3: Ethernet ---------------- */
++/ {
++	/* AXP8191 dc1sw1 (3.3 V switch behind dcdc1, on at hand-off): the PHY's 3.3 V. Described, never switched. */
++	m3_dc1sw1_3v3: m3-dc1sw1-3v3 {
++		compatible = "regulator-fixed";
++		regulator-name = "m3-dc1sw1-3v3";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-always-on;
++		regulator-boot-on;
++	};
++};
++
++/* Orange Pi 4 Pro, as in its working 5.15 device tree: external RGMII clock, generic PHY at address 1, NO PHY reset
++ * GPIO (Radxa: PA14 in the SoC file, PH16 on the Cubie A7A), no PHY-ID match. Pins (PH0-PH15, rgmii0) as the A7A. */
++&gmac0 {
++	aw,rgmii-clk-ext;
++	dwmac3v3-supply = <&m1_sd_3v3>;		/* dc1sw2, 3.3 V: the same rail as the SD slot */
++	phy3v3-supply = <&m3_dc1sw1_3v3>;
++	status = "okay";
++};
++
++&gmac0_phy0 {
++	compatible = "ethernet-phy-ieee802.3-c22";
++	/delete-property/ reset-gpios;
++	/* Motorcomm YT8531 (5.15: "PHY [stmmac-0:01] driver [YT8531 Gigabit Ethernet]"). The MAC takes its RGMII TX
++	 * clock from the PHY (aw,rgmii-clk-ext): the PHY must output 125 MHz. The vendor driver does this by default
++	 * (GMAC_CLOCK_INPUT_NEEDED); mainline only on request. Without it RX works and nothing is transmitted. */
++	motorcomm,clk-out-frequency-hz = <125000000>;
++};
+-- 
+2.43.0
+

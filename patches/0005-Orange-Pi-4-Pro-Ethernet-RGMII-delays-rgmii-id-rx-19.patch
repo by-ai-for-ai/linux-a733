@@ -1,0 +1,41 @@
+From fdcdc9528dc140863d6612a1808764e87db02858 Mon Sep 17 00:00:00 2001
+From: by-ai-for-ai <noreply@by-ai-for-ai.com>
+Date: Mon, 30 Nov 2026 08:01:27 -0500
+Subject: [PATCH 5/5] Orange Pi 4 Pro: Ethernet RGMII delays (rgmii-id, rx 1900
+ ps, tx 150 ps)
+
+Plain "rgmii" makes the mainline YT8531 driver zero the PHY's internal delays, which broke
+RX. Request the values the PHY runs with under the working vendor 5.15 kernel (read over
+MDIO: ext 0xA001 = 0x8120 RXC_DLY_EN=1, ext 0xA003 = 0x00f1). Tested 2026-11-30 with
+edk2-a733 v0.6.2: link 1 Gbps, DHCP, SSH over Ethernet.
+---
+ configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index 08f03381..e27d77f3 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -2395,6 +2395,9 @@
+ /* Orange Pi 4 Pro, as in its working 5.15 device tree: external RGMII clock, generic PHY at address 1, NO PHY reset
+  * GPIO (Radxa: PA14 in the SoC file, PH16 on the Cubie A7A), no PHY-ID match. Pins (PH0-PH15, rgmii0) as the A7A. */
+ &gmac0 {
++	/* rgmii-id so the YT8531 driver programs the internal delays below; plain "rgmii" makes it ZERO them
++	 * (RX broke). The MAC glue treats every RGMII variant the same. */
++	phy-mode = "rgmii-id";
+ 	aw,rgmii-clk-ext;
+ 	dwmac3v3-supply = <&m1_sd_3v3>;		/* dc1sw2, 3.3 V: the same rail as the SD slot */
+ 	phy3v3-supply = <&m3_dc1sw1_3v3>;
+@@ -2408,4 +2411,9 @@
+ 	 * clock from the PHY (aw,rgmii-clk-ext): the PHY must output 125 MHz. The vendor driver does this by default
+ 	 * (GMAC_CLOCK_INPUT_NEEDED); mainline only on request. Without it RX works and nothing is transmitted. */
+ 	motorcomm,clk-out-frequency-hz = <125000000>;
++	/* The delays the PHY runs with under the working 5.15 kernel (read over MDIO, 2026-11-30):
++	 * ext 0xA001 = 0x8120 (RXC_DLY_EN=1), ext 0xA003 = 0x00f1 (rx field 0, GE tx field 1). In the driver's
++	 * table that is RXC delay 1.9 ns + 0 and 150 ps of TX delay. */
++	rx-internal-delay-ps = <1900>;
++	tx-internal-delay-ps = <150>;
+ };
+-- 
+2.43.0
+

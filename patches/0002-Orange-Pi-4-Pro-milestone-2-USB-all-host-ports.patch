@@ -1,0 +1,147 @@
+From e9258d25506ea20aff609680953d50ce36301f07 Mon Sep 17 00:00:00 2001
+From: by-ai-for-ai <noreply@by-ai-for-ai.com>
+Date: Mon, 30 Nov 2026 06:09:32 -0500
+Subject: [PATCH 2/5] Orange Pi 4 Pro: milestone 2 - USB (all host ports)
+
+usb0 VBUS has no switch, usb1 VBUS is PB7 active low, on-board hub power PB8 as an
+always-on regulator; Type-C forced to host (OTG detection needs the PMIC); fixed
+1.8 V stubs for cldo1/cldo5 (on at hand-off). Tested 2026-11-30: xHCI (USB 3.1),
+EHCI0/1, OHCI0/1 up; on-board hub and a USB keyboard enumerate.
+---
+ .../linux-6.18/sun60i-a733-orangepi-4-pro.dts | 93 ++++++++++++-------
+ 1 file changed, 60 insertions(+), 33 deletions(-)
+
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index 5105b895..3c7cda68 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -5,6 +5,7 @@
+  * and wire the SD slot identically (card detect PF6, vmmc dc1sw2, vqmmc cldo5). Board facts from Orange Pi's 6.6 DTS
+  * (linux-orangepi orange-pi-6.6-sun60iw2) and from the running board (edk2-a733 research).
+  *
++ * Milestone 2 adds USB (host on every port, no PMIC: fixed stubs for the 1.8 V rails USB uses).
+  * Milestone 1 is deliberately minimal and SAFE:
+  *  - the PMIC driver is OFF: no rail is touched; the SD slot uses fixed regulators that only describe the 3.3 V the
+  *    firmware already set (UHS / 1.8 V signalling disabled, so no voltage switch is ever requested);
+@@ -2150,9 +2151,6 @@
+ 	status = "disabled";
+ };
+ 
+-&serdes {
+-	status = "disabled";
+-};
+ 
+ &gmac0 {
+ 	status = "disabled";
+@@ -2198,45 +2196,15 @@
+ 	status = "disabled";
+ };
+ 
+-&dwc3 {
+-	status = "disabled";
+-};
+ 
+-&u2phy {
+-	status = "disabled";
+-};
+ 
+-&usbc0 {
+-	status = "disabled";
+-};
+ 
+-&usbc1 {
+-	status = "disabled";
+-};
+ 
+-&usbc2 {
+-	status = "disabled";
+-};
+ 
+-&ehci0 {
+-	status = "disabled";
+-};
+ 
+-&ehci1 {
+-	status = "disabled";
+-};
+ 
+-&ohci0 {
+-	status = "disabled";
+-};
+ 
+-&ohci1 {
+-	status = "disabled";
+-};
+ 
+-&udc {
+-	status = "disabled";
+-};
+ 
+ &ufs {
+ 	status = "disabled";
+@@ -2353,3 +2321,62 @@
+ &owa_plat {
+ 	status = "disabled";
+ };
++
++/* ---------------- milestone 2: USB ---------------- */
++/ {
++	/* 1.8 V rails USB needs, already on at hand-off (5.15 live: cldo1 1.8 V, cldo5 1.8 V). Described, never switched. */
++	m2_cldo1_1v8: m2-cldo1-1v8 {
++		compatible = "regulator-fixed";
++		regulator-name = "m2-cldo1-1v8";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		regulator-always-on;
++		regulator-boot-on;
++	};
++
++	m2_cldo5_1v8: m2-cldo5-1v8 {
++		compatible = "regulator-fixed";
++		regulator-name = "m2-cldo5-1v8";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		regulator-always-on;
++		regulator-boot-on;
++	};
++
++	/* On-board USB hub power (PB8, high = on); the 5.15 images set it from userspace (a733-board-init). */
++	reg_usb_hub: usb-hub-power {
++		compatible = "regulator-fixed";
++		regulator-name = "usb-hub-power";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpio = <&pio PB 8 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		regulator-always-on;
++		regulator-boot-on;
++	};
++};
++
++/* Orange Pi: usb0 VBUS has no switch (always 5 V); usb1 VBUS is PB7, active LOW (Radxa: PL2 / PM5, active high). */
++&reg_usb0_vbus {
++	/delete-property/ gpio;
++	/delete-property/ enable-active-high;
++	regulator-always-on;
++	regulator-boot-on;
++};
++
++&reg_usb1_vbus {
++	gpio = <&pio PB 7 GPIO_ACTIVE_LOW>;
++	/delete-property/ enable-active-high;
++	regulator-always-on;
++	regulator-boot-on;
++};
++
++&serdes {
++	serdes1v8-supply = <&m2_cldo5_1v8>;
++};
++
++&usbc0 {
++	usb_port_type = <0x1>;		/* host only for now: OTG detection needs the PMIC */
++	usb_detect_type = <0x0>;
++	detvbus_io-supply = <&m2_cldo1_1v8>;
++};
+-- 
+2.43.0
+

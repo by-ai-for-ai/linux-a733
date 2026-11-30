@@ -1,0 +1,59 @@
+From e488236d03f80749f3c7d857a0584779c319c794 Mon Sep 17 00:00:00 2001
+From: by-ai-for-ai <noreply@by-ai-for-ai.com>
+Date: Mon, 30 Nov 2026 06:55:45 -0500
+Subject: [PATCH 4/5] usb: sunxi usbc0: don't sprintf the role status into the
+ sysfs write buffer
+
+set_otg_role() passed the (const, write-sized) input buffer to the *_chose() show helpers,
+which sprintf() up to 37 bytes into it: writing 'usb_host' overran a 16-byte kmalloc object
+on every write (slub_debug: 'Right Redzone overwritten', freelist pointer corrupted, later
+oopses in unrelated allocations). Use a local scratch buffer.
+---
+ drivers/usb/sunxi_usb/manager/usbc0_platform.c | 14 ++++++++++----
+ 1 file changed, 10 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/usb/sunxi_usb/manager/usbc0_platform.c b/drivers/usb/sunxi_usb/manager/usbc0_platform.c
+index 60148416..53369e52 100644
+--- a/drivers/usb/sunxi_usb/manager/usbc0_platform.c
++++ b/drivers/usb/sunxi_usb/manager/usbc0_platform.c
+@@ -181,6 +181,12 @@ static ssize_t set_otg_role(struct device *dev,
+ {
+ 	int value = 0;
+ 	int ret = 0;
++	/*
++	 * The *_chose() helpers are sysfs show functions: they sprintf() a status message (up to 37 bytes) into the
++	 * buffer they get. Passing the caller's input buffer here (sized to what was written, e.g. 16 bytes for
++	 * "usb_host") overran the kernel heap on every write. Give them a scratch buffer instead.
++	 */
++	char scratch[64];
+ 
+ 	if (strncmp(buf, "usb_host", 8) == 0) {
+ 		value = SW_USB_ROLE_HOST;
+@@ -196,20 +202,20 @@ static ssize_t set_otg_role(struct device *dev,
+ 
+ 	switch (value) {
+ 	case SW_USB_ROLE_NULL:
+-		null_chose(dev, attr, (char *)buf);
++		null_chose(dev, attr, scratch);
+ 		break;
+ 
+ 	case SW_USB_ROLE_DEVICE:
+-		device_chose(dev, attr, (char *)buf);
++		device_chose(dev, attr, scratch);
+ 		break;
+ 
+ 	case SW_USB_ROLE_HOST:
+-		host_chose(dev, attr, (char *)buf);
++		host_chose(dev, attr, scratch);
+ 		break;
+ 
+ 	default:
+ 		DMSG_INFO("err: unknown otg role(%d)\n", value);
+-		null_chose(dev, attr, (char *)buf);
++		null_chose(dev, attr, scratch);
+ 	}
+ 
+ 	return count;
+-- 
+2.43.0
+

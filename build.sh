@@ -1,0 +1,68 @@
+#!/bin/bash
+# build.sh - build Linux 6.18 for the Orange Pi 4 Pro (Allwinner A733) from pinned, verified sources.
+#
+#   [JOBS=n] ./build.sh   cross-builds on x86-64 (needs gcc-aarch64-linux-gnu) or natively on arm64
+#
+# Output in ./work/out: arch/arm64/boot/Image, the board DTB, and ./work/modules/lib/modules/<version>.
+#
+# Sources (all GPL-2.0, fetched at build time and checked):
+#   Linux 6.18.65            https://cdn.kernel.org (SHA-256 below)
+#   alexcaoys/allwinner-bsp  A733 BSP drivers ported to 6.18, commit 656a550c (pinned)
+#   patches/                 this repository: Orange Pi 4 Pro device tree + API fixes for 6.18.46+
+#
+# SPDX-License-Identifier: GPL-2.0
+set -euo pipefail
+KVER=6.18.65
+KSHA=$(cat "$(dirname "$0")/kernel.sha256")
+BSP_URL=https://github.com/alexcaoys/allwinner-bsp.git
+BSP_COMMIT=656a550c826787e7e72fae58ca793df9e0988ac8
+LOCALVERSION=-a733
+HERE=$(cd "$(dirname "$0")" && pwd)
+W=$HERE/work; mkdir -p "$W"; cd "$W"
+
+ARCH_ARGS=(ARCH=arm64)
+[ "$(uname -m)" = aarch64 ] || ARCH_ARGS+=(CROSS_COMPILE=aarch64-linux-gnu-)
+
+echo "== 1. kernel $KVER"
+if [ ! -d linux-$KVER ]; then
+  [ -f linux-$KVER.tar.xz ] || curl -fL -o linux-$KVER.tar.xz https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KVER.tar.xz
+  echo "$KSHA  linux-$KVER.tar.xz" | sha256sum -c -
+  tar xf linux-$KVER.tar.xz
+fi
+
+echo "== 2. allwinner-bsp @ ${BSP_COMMIT:0:8} + our patches"
+if [ ! -d allwinner-bsp ]; then
+  git clone -q "$BSP_URL" allwinner-bsp
+  git -C allwinner-bsp checkout -q "$BSP_COMMIT"
+  git -C allwinner-bsp -c user.name=build -c user.email=build@localhost am -q "$HERE"/patches/*.patch
+fi
+cmp -s "$HERE/dts/sun60i-a733-orangepi-4-pro.dts" allwinner-bsp/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts || {
+  echo "dts/ and patches/ disagree: regenerate one from the other"; exit 1; }
+# Allwinner's SDK generates this header; the drivers only need the version string.
+printf '#ifndef __SUNXI_AUTOGEN_H__\n#define __SUNXI_AUTOGEN_H__\n#define AW_BSP_VERSION "allwinner-bsp-%s"\n#endif\n' \
+  "$(git -C allwinner-bsp rev-parse --short HEAD)" > allwinner-bsp/include/sunxi-autogen.h
+
+echo "== 3. apply the BSP to the kernel"
+K=$W/linux-$KVER
+if [ ! -e "$K/bsp" ]; then
+  ln -s ../allwinner-bsp "$K/bsp"
+  for p in "$K"/bsp/patches/*.patch; do (cd "$K" && patch -s -p1 < "$p"); done
+  cp "$K"/bsp/configs/linux-6.18/*.dts* "$K"/arch/arm64/boot/dts/allwinner/
+  grep -q orangepi-4-pro "$K"/arch/arm64/boot/dts/allwinner/Makefile || \
+    echo 'dtb-$(CONFIG_ARCH_SUNXI) += sun60i-a733-orangepi-4-pro.dtb' >> "$K"/arch/arm64/boot/dts/allwinner/Makefile
+fi
+
+echo "== 4. build"
+mkdir -p out
+[ -f out/.config ] || cp "$K"/bsp/configs/linux-6.18/defconfig out/.config
+M=(make -C "$K" O="$W/out" "${ARCH_ARGS[@]}" LOCALVERSION=$LOCALVERSION BSP_TOP="$K/bsp/"
+   KBUILD_BUILD_USER=build KBUILD_BUILD_HOST=linux-a733)
+"${M[@]}" olddefconfig
+"${M[@]}" -j"${JOBS:-$(nproc)}" Image modules dtbs
+rm -rf modules
+"${M[@]}" INSTALL_MOD_PATH="$W/modules" INSTALL_MOD_STRIP=1 modules_install
+KREL=$(cat out/include/config/kernel.release)
+echo
+echo "Built $KREL"
+ls -l out/arch/arm64/boot/Image out/arch/arm64/boot/dts/allwinner/sun60i-a733-orangepi-4-pro.dtb
+echo "modules: $W/modules/lib/modules/$KREL"
