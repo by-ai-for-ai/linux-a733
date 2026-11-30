@@ -1,7 +1,7 @@
 From 42534f2c0a30e04026e947de445f6477deeaaf3c Mon Sep 17 00:00:00 2001
 From: build <build@localhost>
 Date: Mon, 30 Nov 2026 11:11:41 -0500
-Subject: [PATCH 15/15] Orange Pi 4 Pro: SD and WiFi SDIO at 50 MHz (were 12
+Subject: [PATCH 15/17] Orange Pi 4 Pro: SD and WiFi SDIO at 50 MHz (were 12
  MHz)
 
 mmc: sunxi: store the card clock, not the doubled module clock, in ios->clock

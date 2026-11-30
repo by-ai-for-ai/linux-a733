@@ -1,7 +1,7 @@
 From 40b337a1edeaa43ef04dad757fec3199dc3640ca Mon Sep 17 00:00:00 2001
 From: build <build@localhost>
 Date: Mon, 30 Nov 2026 10:17:04 -0500
-Subject: [PATCH 13/15] Orange Pi 4 Pro: milestone 8 - Ethernet jack LEDs
+Subject: [PATCH 13/17] Orange Pi 4 Pro: milestone 8 - Ethernet jack LEDs
  (YT8531 hardware-offloaded netdev trigger)
 
 motorcomm: reuse the YT8521 LED ops for the YT8531 (same ext 0xA00C-0xA00E

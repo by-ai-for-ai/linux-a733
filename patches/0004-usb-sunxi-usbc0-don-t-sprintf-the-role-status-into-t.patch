@@ -1,7 +1,7 @@
 From e488236d03f80749f3c7d857a0584779c319c794 Mon Sep 17 00:00:00 2001
 From: by-ai-for-ai <noreply@by-ai-for-ai.com>
 Date: Mon, 30 Nov 2026 06:55:45 -0500
-Subject: [PATCH 04/15] usb: sunxi usbc0: don't sprintf the role status into
+Subject: [PATCH 04/17] usb: sunxi usbc0: don't sprintf the role status into
  the sysfs write buffer
 
 set_otg_role() passed the (const, write-sized) input buffer to the *_chose() show helpers,

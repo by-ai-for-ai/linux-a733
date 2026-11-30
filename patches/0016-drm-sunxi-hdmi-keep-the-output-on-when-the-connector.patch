@@ -1,0 +1,39 @@
+From 34b9c24a76e14a81d9b5c1fcfe6ea5d682600673 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Mon, 30 Nov 2026 11:35:37 -0500
+Subject: [PATCH 16/17] drm: sunxi-hdmi: keep the output on when the connector
+ is forced on
+
+With video=HDMI-A-1:e DRM keeps the connector enabled, but the vendor HPD
+thread still disabled the HDMI output whenever the monitor dropped hot-plug
+(monitor off, switched to another input, KVM) and never re-enabled it when
+HPD came back: black screen until reboot. When drm_hpd_force is ON, track
+the HPD level but leave the link running.
+
+Verified on the Orange Pi 4 Pro: switching the monitor input away and back,
+the picture returns immediately.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/drm/sunxi_drm_hdmi.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/drivers/drm/sunxi_drm_hdmi.c b/drivers/drm/sunxi_drm_hdmi.c
+index 08089f64..58eeeafd 100644
+--- a/drivers/drm/sunxi_drm_hdmi.c
++++ b/drivers/drm/sunxi_drm_hdmi.c
+@@ -1471,6 +1471,11 @@ static int _sunxi_drv_hdmi_thread(void *parg)
+ handle_change:
+ 		if (temp_hpd)
+ 			_sunxi_drv_hdmi_hpd_plugin(hdmi);
++		else if (hdmi->hdmi_ctrl.drm_hpd_force == DRM_FORCE_ON)
++			/* Connector forced on (video=HDMI-A-1:e): a monitor that is switched off or to another
++			 * input drops HPD, but DRM keeps the output enabled and will not enable it again when
++			 * HPD returns. Keep driving the link; only track the HPD level. */
++			hdmi_inf("hdmi drv hpd low ignored: connector forced on\n");
+ 		else
+ 			_sunxi_drv_hdmi_hpd_plugout(hdmi);
+ 
+-- 
+2.43.0
+

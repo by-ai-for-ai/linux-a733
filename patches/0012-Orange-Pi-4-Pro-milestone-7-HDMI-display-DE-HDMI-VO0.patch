@@ -1,7 +1,7 @@
 From d2463a6390cf8718f3a3e5dfae30f2e860cdb9e9 Mon Sep 17 00:00:00 2001
 From: by-ai-for-ai <noreply@by-ai-for-ai.com>
 Date: Mon, 30 Nov 2026 10:01:08 -0500
-Subject: [PATCH 12/15] Orange Pi 4 Pro: milestone 7 - HDMI display (DE, HDMI,
+Subject: [PATCH 12/17] Orange Pi 4 Pro: milestone 7 - HDMI display (DE, HDMI,
  VO0/1, TV0/1; same config as Orange Pi's BSP)
 
 ---

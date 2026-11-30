@@ -1,0 +1,422 @@
+From 8c3bba5c71c256bf96169ee04ed7531ebd5ec8ec Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Mon, 30 Nov 2026 12:06:38 -0500
+Subject: [PATCH 17/17] Orange Pi 4 Pro: GPU, HDMI audio, display swap,
+ universal PMIC rails, Ethernet replug
+
+- GPU (milestone 13): powervr binds the BXM-4-64 (BVNC 36.56.104.183, firmware
+  rogue_36.56.104.183_v1.fw from Imagination); core clock capped (assigned 600 MHz,
+  runs 420 MHz) at the firmware-owned 800 mV. VERIFIED: renderD128 at boot.
+- HDMI audio (milestone 14): I2S3 + allwinner-hdmi card + HDMI codec; defconfig
+  CONFIG_SND_SEQUENCER=m (Ubuntu's alsa-base install rule fails without snd-seq and
+  took the I2S module down with it). VERIFIED: card loads at boot, stereo playback 48 kHz.
+- sunxi-hdmi: when forced on, drop the cached EDID on HPD low (a different display
+  may come back) and offer the default modes instead of none while HPD is low.
+  VERIFIED: monitor -> TCL glasses swap reads the glasses' EDID, desktop shows.
+- PMIC: only the rails Orange Pi's kernel sets stay pinned (dcdc1, bldo1, bldo5,
+  cldo1, cldo5; CPU rails by table). The 30 firmware-owned rails (DRAM dcdc6, ...)
+  carry no voltage constraint, so boards whose boot0 picks other values are never
+  moved. VERIFIED: all 62 PMIC registers identical to hand-off after boot.
+- Ethernet: motorcomm,auto-sleep-disabled + keep-pll-enabled (MAC TX clock from
+  the PHY wedged after a cable unplug). VERIFIED: unplug/replug recovers by itself.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/linux-6.18/defconfig                  |   1 +
+ .../linux-6.18/sun60i-a733-orangepi-4-pro.dts | 138 ++++++++++--------
+ drivers/drm/sunxi_drm_hdmi.c                  |  15 +-
+ 3 files changed, 88 insertions(+), 66 deletions(-)
+
+diff --git a/configs/linux-6.18/defconfig b/configs/linux-6.18/defconfig
+index 9e30b0e1..0dea5943 100644
+--- a/configs/linux-6.18/defconfig
++++ b/configs/linux-6.18/defconfig
+@@ -1205,3 +1205,4 @@ CONFIG_MOTORCOMM_PHY=y
+ CONFIG_CPU_FREQ_GOV_POWERSAVE=y
+ CONFIG_CPU_FREQ_GOV_USERSPACE=y
+ CONFIG_PWRSEQ_SIMPLE=y
++CONFIG_SND_SEQUENCER=m
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index 7d4cff81..30f4ad56 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -2423,8 +2423,10 @@
+ };
+ 
+ /* ---------------- milestone 4: PMIC (AXP8191) ----------------
+- * Every rail is PINNED to the voltage it has when the firmware hands over (min = max), so Linux can switch rails
+- * but can never change a voltage. always-on = exactly the rails that are on at hand-off (dc1sw1 is switched on by
++ * UPDATE (universal boards): only the rails Orange Pi's own kernel sets are pinned (dcdc1, bldo1, bldo5, cldo1,
++ * cldo5 - fixed design values; dcdc3/dcdc5 follow the CPU table). Every other rail is firmware-owned: boot0 chooses
++ * its voltage per board (e.g. dcdc6 = DRAM), so it carries no voltage constraint here and Linux never sets one.
++ * Originally every rail was pinned (min = max), so Linux could switch rails but never change a voltage. always-on = exactly the rails that are on at hand-off (dc1sw1 is switched on by
+  * edk2-a733 v0.6.2). Captured on the board 2026-11-30 (AXP8191 regs 0x10-0x3F read over I2C under 6.18, no PMIC
+  * driver) and cross-checked against the vendor 5.15 kernel's live rail table: every LDO voltage matches; the only
+  * rail 5.15 adds is bldo4 (audio codec, unused) - left off here. cldo5 stays 1.8 V: it also feeds the USB3/PCIe
+@@ -2439,9 +2441,8 @@
+ };
+ 
+ &reg_dcdc2 {	/* 800 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-dcdc2";
+-	regulator-min-microvolt = <800000>;
+-	regulator-max-microvolt = <800000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+@@ -2455,9 +2456,8 @@
+ };
+ 
+ &reg_dcdc4 {	/* 800 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-dcdc4";
+-	regulator-min-microvolt = <800000>;
+-	regulator-max-microvolt = <800000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+@@ -2471,81 +2471,71 @@
+ };
+ 
+ &reg_dcdc6 {	/* 560 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-dcdc6";
+-	regulator-min-microvolt = <560000>;
+-	regulator-max-microvolt = <560000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+ 
+ &reg_dcdc7 {	/* 1080 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-dcdc7";
+-	regulator-min-microvolt = <1080000>;
+-	regulator-max-microvolt = <1080000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+ 
+ &reg_dcdc8 {	/* 3100 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-dcdc8";
+-	regulator-min-microvolt = <3100000>;
+-	regulator-max-microvolt = <3100000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+ 
+ &reg_dcdc9 {	/* 1240 mV, ON at hand-off (hand-off register, decoded with the driver ranges; = vendor 5.15) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-dcdc9";
+-	regulator-min-microvolt = <1240000>;
+-	regulator-max-microvolt = <1240000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+ 
+ &reg_aldo1 {	/* 3300 mV, ON at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-aldo1";
+-	regulator-min-microvolt = <3300000>;
+-	regulator-max-microvolt = <3300000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+ 
+ &reg_aldo2 {	/* 2800 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-aldo2";
+-	regulator-min-microvolt = <2800000>;
+-	regulator-max-microvolt = <2800000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+ 
+ &reg_aldo3 {	/* 2800 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-aldo3";
+-	regulator-min-microvolt = <2800000>;
+-	regulator-max-microvolt = <2800000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+ 
+ &reg_aldo4 {	/* 2800 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-aldo4";
+-	regulator-min-microvolt = <2800000>;
+-	regulator-max-microvolt = <2800000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+ 
+ &reg_aldo5 {	/* 3300 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-aldo5";
+-	regulator-min-microvolt = <3300000>;
+-	regulator-max-microvolt = <3300000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+ 
+ &reg_aldo6 {	/* 1800 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-aldo6";
+-	regulator-min-microvolt = <1800000>;
+-	regulator-max-microvolt = <1800000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+@@ -2559,25 +2549,22 @@
+ };
+ 
+ &reg_bldo2 {	/* 1800 mV, ON at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-bldo2";
+-	regulator-min-microvolt = <1800000>;
+-	regulator-max-microvolt = <1800000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+ 
+ &reg_bldo3 {	/* 1200 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-bldo3";
+-	regulator-min-microvolt = <1200000>;
+-	regulator-max-microvolt = <1200000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+ 
+ &reg_bldo4 {	/* 1800 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-bldo4";
+-	regulator-min-microvolt = <1800000>;
+-	regulator-max-microvolt = <1800000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+@@ -2599,25 +2586,22 @@
+ };
+ 
+ &reg_cldo2 {	/* 1800 mV, ON at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-cldo2";
+-	regulator-min-microvolt = <1800000>;
+-	regulator-max-microvolt = <1800000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+ 
+ &reg_cldo3 {	/* 1800 mV, ON at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-cldo3";
+-	regulator-min-microvolt = <1800000>;
+-	regulator-max-microvolt = <1800000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+ 
+ &reg_cldo4 {	/* 1800 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-cldo4";
+-	regulator-min-microvolt = <1800000>;
+-	regulator-max-microvolt = <1800000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+@@ -2631,97 +2615,85 @@
+ };
+ 
+ &reg_dldo1 {	/* 1800 mV, ON at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-dldo1";
+-	regulator-min-microvolt = <1800000>;
+-	regulator-max-microvolt = <1800000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+ 
+ &reg_dldo2 {	/* 3300 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-dldo2";
+-	regulator-min-microvolt = <3300000>;
+-	regulator-max-microvolt = <3300000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+ 
+ &reg_dldo3 {	/* 2800 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-dldo3";
+-	regulator-min-microvolt = <2800000>;
+-	regulator-max-microvolt = <2800000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+ 
+ &reg_dldo4 {	/* 3300 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-dldo4";
+-	regulator-min-microvolt = <3300000>;
+-	regulator-max-microvolt = <3300000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+ 
+ &reg_dldo5 {	/* 2800 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-dldo5";
+-	regulator-min-microvolt = <2800000>;
+-	regulator-max-microvolt = <2800000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+ 
+ &reg_dldo6 {	/* 2500 mV, ON at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-dldo6";
+-	regulator-min-microvolt = <2500000>;
+-	regulator-max-microvolt = <2500000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+ 
+ &reg_eldo1 {	/* 1075 mV, ON at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-eldo1";
+-	regulator-min-microvolt = <1075000>;
+-	regulator-max-microvolt = <1075000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+ 
+ &reg_eldo2 {	/* 800 mV, ON at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-eldo2";
+-	regulator-min-microvolt = <800000>;
+-	regulator-max-microvolt = <800000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+ 
+ &reg_eldo3 {	/* 1200 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-eldo3";
+-	regulator-min-microvolt = <1200000>;
+-	regulator-max-microvolt = <1200000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+ 
+ &reg_eldo4 {	/* 1200 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-eldo4";
+-	regulator-min-microvolt = <1200000>;
+-	regulator-max-microvolt = <1200000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+ 
+ &reg_eldo5 {	/* 1200 mV, off at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-eldo5";
+-	regulator-min-microvolt = <1200000>;
+-	regulator-max-microvolt = <1200000>;
+ 	/delete-property/ regulator-always-on;
+ 	/delete-property/ regulator-boot-on;
+ };
+ 
+ &reg_eldo6 {	/* 800 mV, ON at hand-off (hand-off register) */
++	/* firmware-owned: no voltage constraint, so Linux never sets one (boot0 decides it per board) */
+ 	regulator-name = "axp8191-eldo6";
+-	regulator-min-microvolt = <800000>;
+-	regulator-max-microvolt = <800000>;
+ 	regulator-always-on;
+ 	regulator-boot-on;
+ };
+@@ -2966,3 +2938,45 @@
+ 	assigned-clocks = <&ccu CLK_SMHC1>;
+ 	assigned-clock-parents = <&ccu CLK_PLL_PERI0_400M>;
+ };
++
++/* ---------------- milestone 13: GPU (Imagination BXM-4-64, mainline powervr driver) ----------------
++ * gpu-supply is dcdc4, firmware-owned (800 mV at hand-off, no voltage constraint in this file, nothing requests a
++ * voltage on it); the powervr driver has no regulator or OPP code either, so the voltage is never changed. It also does not set the core clock - it runs at whatever rate the
++ * clock has, and pll-gpu came up at 840 MHz, which is above every 800 mV entry of the vendor table (this chip is
++ * speed bin vf0400: 800 MHz @ 800 mV, 1008 MHz needs 900 mV). Hold the core at 600 MHz: 800 mV in every bin.
++ */
++&gpu {
++	assigned-clocks = <&ccu CLK_GPU0>;
++	assigned-clock-rates = <600000000>;
++	status = "okay";
++};
++
++/* ---------------- milestone 14: HDMI audio ----------------
++ * I2S3 (internal, no pins) -> "allwinner-hdmi" sound card -> the HDMI codec, as Orange Pi's BSP wires it. Milestone 1
++ * switched every audio node off for bring-up and milestone 7 kept the HDMI codec off; with the display driver now
++ * bound, the codec has its HDMI device (extcon = hdmi0) to talk to. Clocks only (audio PLLs); no rail is touched.
++ */
++&i2s3_plat {
++	status = "okay";
++};
++
++&i2s3_mach {
++	status = "okay";
++};
++
++&hdmi_codec {
++	extcon = <&hdmi0>;
++	status = "okay";
++};
++
++/* ---------------- Ethernet: survive a cable unplug ----------------
++ * The MAC takes its RGMII TX clock from the YT8531 (aw,rgmii-clk-ext, 125 MHz clk-out). With the PHY's auto-sleep
++ * and RX-clock gating at their defaults, unplugging the cable stops that clock; the MAC's TX path wedged and stayed
++ * wedged after the link came back (link up, DHCP never answered) until end0 was reset. Seen 2026-11-30 after a cable
++ * was disturbed: three link flaps, then no IP; "ip link set end0 down/up" recovered it. The vendor 5.15 driver keeps
++ * the clock running for the same reason.
++ */
++&gmac0_phy0 {
++	motorcomm,auto-sleep-disabled;
++	motorcomm,keep-pll-enabled;
++};
+diff --git a/drivers/drm/sunxi_drm_hdmi.c b/drivers/drm/sunxi_drm_hdmi.c
+index 58eeeafd..08ab0732 100644
+--- a/drivers/drm/sunxi_drm_hdmi.c
++++ b/drivers/drm/sunxi_drm_hdmi.c
+@@ -1471,12 +1471,17 @@ static int _sunxi_drv_hdmi_thread(void *parg)
+ handle_change:
+ 		if (temp_hpd)
+ 			_sunxi_drv_hdmi_hpd_plugin(hdmi);
+-		else if (hdmi->hdmi_ctrl.drm_hpd_force == DRM_FORCE_ON)
++		else if (hdmi->hdmi_ctrl.drm_hpd_force == DRM_FORCE_ON) {
+ 			/* Connector forced on (video=HDMI-A-1:e): a monitor that is switched off or to another
+ 			 * input drops HPD, but DRM keeps the output enabled and will not enable it again when
+-			 * HPD returns. Keep driving the link; only track the HPD level. */
++			 * HPD returns. Keep driving the link; only track the HPD level. Do drop the cached
++			 * EDID: the display that comes back may be a different one (and must be read anew). */
+ 			hdmi_inf("hdmi drv hpd low ignored: connector forced on\n");
+-		else
++			mutex_lock(&hdmi->hdmi_ctrl.drv_edid_lock);
++			drm_edid_free(hdmi->hdmi_ctrl.drv_edid_data);
++			hdmi->hdmi_ctrl.drv_edid_data = NULL;
++			mutex_unlock(&hdmi->hdmi_ctrl.drv_edid_lock);
++		} else
+ 			_sunxi_drv_hdmi_hpd_plugout(hdmi);
+ 
+ 		_sunxi_drv_hdmi_hpd_set(hdmi, temp_hpd);
+@@ -2646,7 +2651,9 @@ static int _sunxi_drm_hdmi_get_modes(struct drm_connector *connector)
+ 		return -1;
+ 	}
+ 
+-	if (!_sunxi_drv_hdmi_hpd_get(hdmi))
++	/* Forced on with HPD low (display off, switched away, or a powered adapter that pulses HPD):
++	 * still try DDC, and fall back to the default modes rather than offering none. */
++	if (!_sunxi_drv_hdmi_hpd_get(hdmi) && connector->force != DRM_FORCE_ON)
+ 		return -1;
+ 
+ 	ret = _sunxi_drv_hdmi_read_edid(hdmi);
+-- 
+2.43.0
+

@@ -1,7 +1,7 @@
 From 06633832775a196796d620b73e3e30c5e8ae012d Mon Sep 17 00:00:00 2001
 From: by-ai-for-ai <noreply@by-ai-for-ai.com>
 Date: Mon, 30 Nov 2026 09:51:40 -0500
-Subject: [PATCH 11/15] Orange Pi 4 Pro: only the 26 MHz CPU/DSU operating
+Subject: [PATCH 11/17] Orange Pi 4 Pro: only the 26 MHz CPU/DSU operating
  points (delete 0 uV OPPs)
 
 The SoC OPP tables also carry 24 MHz-only points whose 26m-vf0400 voltage is 0; the OPP

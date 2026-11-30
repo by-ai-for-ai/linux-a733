@@ -19,7 +19,8 @@ switches on the Ethernet PHY's power (AXP8191 DC1SW1), which no kernel other tha
 | 7 | CPU frequency scaling: little 416-1794 MHz, big up to 2002 MHz; voltages verified at every step | ✅ 2026-11-30 |
 | 8 | WiFi (AIC8800D80 on SDIO, WiFi 6, 2.4/5 GHz) and Bluetooth (UART1) | ✅ 2026-11-30 |
 | 9 | Ethernet jack LEDs (green link / orange activity, offloaded to the PHY) | ✅ 2026-11-30 |
-| 10 | GPU (Imagination BXM-4-64, mainline `powervr`) | in progress |
+| 10 | GPU (Imagination BXM-4-64, BVNC 36.56.104.183): kernel driver `powervr` + firmware run; Vulkan needs Mesa >= 26.1 | partial (kernel ✅) |
+| 11 | HDMI audio (stereo, 48 kHz) | ✅ 2026-11-30 |
 
 The kernel never changes a voltage: the PMIC driver runs, but every AXP8191 rail is pinned (min = max) to the voltage it
 has when the firmware hands over, measured on the board and checked against the vendor kernel. After the driver loads,
@@ -63,7 +64,9 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
   links at 137+ Mbit/s.
 - The Bluetooth controller needs its address set from userspace (the edk2-a733 images do this; otherwise it reports
   the vendor default 10:11:12:13:14:15).
-- No GPU acceleration, HDMI audio or eMMC yet.
+- GPU: the kernel side works, but Ubuntu 26.04's Mesa (26.0) predates support for this GPU core (added in Mesa
+  26.1), so there is no hardware Vulkan/OpenGL from the distribution's packages yet.
+- No eMMC, no SD UHS yet.
 
 ### Fixes in the patches beyond the board support
 
@@ -86,10 +89,30 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
   SD reads ~6 -> 24 MB/s.
 - Ethernet jack LEDs: the 6.18 Motorcomm driver offloads LED triggers for the YT8521 only; the YT8531 has the same
   LED registers, so it now gets the same ops (the vendor 5.15 values decode exactly to link / activity).
+- PMIC rails: only the rails Orange Pi's own kernel sets are pinned (fixed design values, the same on every board);
+  every rail the boot firmware chooses per board (DRAM and the like) carries no voltage constraint, so the kernel
+  never moves it on a board whose firmware picked a different value. Checked: all 62 PMIC control registers are
+  identical to hand-off after boot.
+- HDMI: when the connector is forced on, the vendor driver used to switch the output off on any hot-plug drop and
+  never back on, and kept the previous display's EDID; it now keeps the link up, re-reads the new display's EDID,
+  and falls back to the standard 1080p/720p modes instead of offering none.
+- Ethernet: the MAC takes its TX clock from the YT8531; the PHY's auto-sleep stopped it when the cable was
+  unplugged and the MAC stayed wedged after replug. The PHY now keeps its clock running.
 - WiFi: WL_REG_ON through `mmc-pwrseq-simple` instead of the vendor rfkill platform driver; the BSP's USB-only AIC8800
   driver is disabled because its `CONFIG_PLATFORM_ALLWINNER` leaked into the SDIO driver build.
 - Ethernet: the YT8531 must output 125 MHz for the MAC's TX clock, and needs its RGMII delays set explicitly
   (`rgmii-id`, rx 1900 ps, tx 150 ps: the values measured under the vendor kernel).
+
+### What the board needs besides the kernel
+
+- **GPU firmware**: `powervr/rogue_36.56.104.183_v1.fw` (Imagination Technologies, redistributable; from
+  Imagination's [linux-firmware `powervr` branch](https://gitlab.freedesktop.org/imagination/linux-firmware/-/tree/powervr/powervr)),
+  installed in `/usr/lib/firmware/powervr/`. Without it the GPU driver does not bind; nothing else is affected.
+- **Xorg**: with the GPU enabled there are two DRM devices (display controller and render-only GPU), and Xorg exits
+  with "Cannot run in framebuffer mode". The edk2-a733 images ship `/etc/X11/xorg.conf.d/20-a733-display.conf`,
+  which selects the display device by path and sets `AutoAddGPU` off.
+- **Sound**: Ubuntu's `alsa-base` rule loads `snd-seq` together with `snd`; the kernel config enables the sequencer
+  so that rule succeeds (otherwise the HDMI audio driver fails to load).
 
 ## Install (testers)
 

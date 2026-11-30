@@ -1,7 +1,7 @@
 From 6343ce6c92b3b207be27987380ac42f6d8d13b84 Mon Sep 17 00:00:00 2001
 From: build <build@localhost>
 Date: Mon, 30 Nov 2026 10:26:00 -0500
-Subject: [PATCH 14/15] Orange Pi 4 Pro: milestones 9 + 10 - WiFi (AIC8800D80
+Subject: [PATCH 14/17] Orange Pi 4 Pro: milestones 9 + 10 - WiFi (AIC8800D80
  SDIO) and Bluetooth (UART1)
 
 WiFi: mmc1 4-bit SDIO, IO fixed at 1.8 V (cldo1), WL_REG_ON = PM1 through
