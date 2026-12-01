@@ -19,7 +19,7 @@ switches on the Ethernet PHY's power (AXP8191 DC1SW1), which no kernel other tha
 | 7 | CPU frequency scaling: little 416-1794 MHz, big up to 2002 MHz; voltages verified at every step | ✅ 2026-11-30 |
 | 8 | WiFi (AIC8800D80 on SDIO, WiFi 6, 2.4/5 GHz) and Bluetooth (UART1) | ✅ 2026-11-30 |
 | 9 | Ethernet jack LEDs (green link / orange activity, offloaded to the PHY) | ✅ 2026-11-30 |
-| 10 | GPU (Imagination BXM-4-64, BVNC 36.56.104.183): kernel driver `powervr` + firmware run; Vulkan needs Mesa >= 26.1 | partial (kernel ✅) |
+| 10 | GPU (Imagination BXM-4-64, BVNC 36.56.104.183): kernel `powervr` + firmware; Mesa 26.3.1 from [`mesa/`](mesa/build-mesa.sh): Vulkan 1.2, OpenGL 3.2 / GLES through Zink. GNOME (login screen and desktop), Wayland and X11 apps accelerated with no environment variables | ✅ 2026-12-01 (GNOME) |
 | 11 | HDMI audio (stereo, 48 kHz) | ✅ 2026-11-30 |
 
 The kernel never changes a voltage: the PMIC driver runs, but every AXP8191 rail is pinned (min = max) to the voltage it
@@ -64,8 +64,14 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
   links at 137+ Mbit/s.
 - The Bluetooth controller needs its address set from userspace (the edk2-a733 images do this; otherwise it reports
   the vendor default 10:11:12:13:14:15).
-- GPU: the kernel side works, but Ubuntu 26.04's Mesa (26.0) predates support for this GPU core (added in Mesa
-  26.1), so there is no hardware Vulkan/OpenGL from the distribution's packages yet.
+- GPU: Ubuntu 26.04's own Mesa (26.0) predates this GPU core (added in Mesa 26.1). [`mesa/build-mesa.sh`](mesa/build-mesa.sh)
+  builds Mesa 26.3.1 into `/usr/local` with two patches; it also carries the fixed Broadcom Vulkan driver, because
+  Ubuntu's 26.0 copy leaks a handle to the display device on non-Broadcom boards, which stopped the GNOME login screen
+  ("No GPUs found"). Verified 2026-12-01: GNOME login screen and desktop, Wayland and X11 (Xwayland) apps all report
+  `zink Vulkan 1.2 (PowerVR B-Series BXM-4-64)`, accelerated, with no environment variables.
+- GPU on Xorg (the XFCE image): glamor on Zink re-allocates GPU buffers every frame (~12 ms per 8 MiB buffer in the
+  `powervr` driver; not the zeroing, measured), so an Xorg desktop on the GPU stutters. XFCE stays on the stock
+  software path for now; GNOME (Wayland) is the accelerated desktop.
 - No eMMC, no SD UHS yet.
 
 ### Fixes in the patches beyond the board support
