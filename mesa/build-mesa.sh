@@ -45,7 +45,9 @@ meson setup build --prefix=/usr/local --libdir=lib/aarch64-linux-gnu -Dbuildtype
 # The wayland-protocols 1.49 subproject runs wayland-scanner --strict, which Ubuntu 26.04's scanner (1.24) rejects.
 WPM=subprojects/wayland-protocols-1.49/include/wayland-protocols/meson.build
 if [ -f "$WPM" ]; then sed -i "/^\t\t\tprog_scanner,$/{n;/'--strict',/d}" "$WPM"; fi
-ninja -C build -j"$(nproc)"
+# 2 jobs by default: with -j8 the C++/LLVM units exhausted a 4 GB board running GNOME (the OOM killer ended the
+# desktop session). Override with JOBS=n on boards with more memory or when nothing else is running.
+ninja -C build -j"${JOBS:-2}"
 ninja -C build install
 # Ubuntu's ICD files (/usr/share/vulkan/icd.d) name the libraries without a path, so they already load these
 # copies from /usr/local; the absolute-path ICD files installed here would make every Vulkan device appear twice.
