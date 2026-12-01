@@ -67,6 +67,10 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
 - SD runs at 3.3 V / 50 MHz high speed, no UHS yet (reads ~24 MB/s, the bus limit).
 - WiFi throughput is limited by the driver's SDIO handling for now (~16 Mbit/s down, ~9 up) although the radio
   links at 137+ Mbit/s.
+- Bluetooth: the first attach after boot often leaves the AIC8800 wedged (every HCI command times out). The edk2-a733
+  image's service resets the chip (bt_rst_n) and attaches again until it works: in 5/5 test reboots Bluetooth was up
+  19-86 s after boot. The root cause of the first-attach failure is still open (no UART overruns; BT_WAKE high did not
+  help).
 - The Bluetooth controller needs its address set from userspace (the edk2-a733 images do this; otherwise it reports
   the vendor default 10:11:12:13:14:15).
 - GPU: Ubuntu 26.04's own Mesa (26.0) predates this GPU core (added in Mesa 26.1). [`mesa/build-mesa.sh`](mesa/build-mesa.sh)
