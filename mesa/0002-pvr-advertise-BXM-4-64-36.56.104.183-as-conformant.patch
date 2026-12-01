@@ -1,0 +1,30 @@
+From 090fb4500478b8d51e31a44d581e0813f02a1df4 Mon Sep 17 00:00:00 2001
+From: Icenowy Zheng <zhengxingda@iscas.ac.cn>
+Date: Wed, 27 May 2026 20:50:44 +0800
+Subject: [PATCH] pvr: advertise BXM-4-64 (36.56.104.183) as conformant
+
+CTS tests have passed on BXM-4-64 (36.56.104.183) with the open source
+driver.
+
+Advertise it as conformant.
+
+Signed-off-by: Icenowy Zheng <zhengxingda@iscas.ac.cn>
+---
+ src/imagination/vulkan/pvr_physical_device.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/imagination/vulkan/pvr_physical_device.c b/src/imagination/vulkan/pvr_physical_device.c
+index e26ea14bb941..6aa3680c9744 100644
+--- a/src/imagination/vulkan/pvr_physical_device.c
++++ b/src/imagination/vulkan/pvr_physical_device.c
+@@ -1145,6 +1145,7 @@ static bool pvr_device_is_conformant(const struct pvr_device_info *info)
+    switch (bvnc) {
+    case PVR_BVNC_PACK(36, 52, 104, 182):
+    case PVR_BVNC_PACK(36, 53, 104, 796):
++   case PVR_BVNC_PACK(36, 56, 104, 183):
+       return true;
+ 
+    default:
+-- 
+GitLab
+

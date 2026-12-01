@@ -1,0 +1,37 @@
+From: by-ai-for-ai <noreply@by-ai-for-ai.com>
+Subject: [PATCH] dril: add sunxi-drm (Allwinner vendor BSP display driver) to the kmsro list
+
+The Allwinner vendor display driver registers as "sunxi-drm" (the mainline
+one as "sun4i-drm"). It is a KMS-only device; without a dril entry the EGL/GBM
+loader finds no driver for it ("failed to create dri2 screen"), although the
+pipe loader already falls back to kmsro for unknown KMS drivers. With the entry,
+EGL/GBM on the display get kmsro, which pairs it with the render GPU (on the
+Allwinner A733: powervr through zink).
+
+Tested on an Orange Pi 4 Pro (A733, BXM-4-64): kmscube on the display renders
+through zink on powervr.
+---
+diff --git a/src/gallium/targets/dril/dril_target.c b/src/gallium/targets/dril/dril_target.c
+index b5ba518..84f1e62 100644
+--- a/src/gallium/targets/dril/dril_target.c
++++ b/src/gallium/targets/dril/dril_target.c
+@@ -682,6 +682,7 @@ DEFINE_LOADER_DRM_ENTRYPOINT(st7735r)
+ DEFINE_LOADER_DRM_ENTRYPOINT(sti)
+ DEFINE_LOADER_DRM_ENTRYPOINT(stm)
+ DEFINE_LOADER_DRM_ENTRYPOINT(sun4i_drm)
++DEFINE_LOADER_DRM_ENTRYPOINT(sunxi_drm)
+ DEFINE_LOADER_DRM_ENTRYPOINT(udl)
+ DEFINE_LOADER_DRM_ENTRYPOINT(zynqmp_dpsub)
+ DEFINE_LOADER_DRM_ENTRYPOINT(lima)
+diff --git a/src/gallium/targets/dril/meson.build b/src/gallium/targets/dril/meson.build
+index 55f10dc..97c363a 100644
+--- a/src/gallium/targets/dril/meson.build
++++ b/src/gallium/targets/dril/meson.build
+@@ -97,6 +97,7 @@ foreach d : [[with_gallium_kmsro, [
+                'sti',
+                'stm',
+                'sun4i-drm',
++               'sunxi-drm',
+                'udl',
+                'vkms',
+                'zynqmp-dpsub',
