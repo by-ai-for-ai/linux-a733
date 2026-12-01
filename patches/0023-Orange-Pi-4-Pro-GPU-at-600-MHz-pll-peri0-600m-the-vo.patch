@@ -1,0 +1,37 @@
+From 95990154b265568ee8cdabadd6ede473bd1c0baf Mon Sep 17 00:00:00 2001
+From: Neo <vehoelite@gmail.com>
+Date: Tue, 1 Dec 2026 10:22:22 -0500
+Subject: [PATCH 23/24] Orange Pi 4 Pro: GPU at 600 MHz (pll-peri0-600m), the
+ voltage Orange Pi ships it at
+
+CLK_GPU0 is CLK_SET_RATE_NO_REPARENT, so assigned-clock-rates = 600 MHz alone
+divided pll-gpu (840 MHz) to 420 MHz. Orange Pi's 6.6 BSP GPU table runs
+400 and 600 MHz at 800 mV on dcdc4, the hand-off voltage; parenting the GPU
+clock on pll-peri0-600m gives 600 MHz with no voltage change (800/1008 MHz
+need 840/960 mV and are not used). Verified: gpu0 600 MHz, no GPU errors.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index a038b862..b94eb1f6 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -2947,8 +2947,12 @@
+  * clock has, and pll-gpu came up at 840 MHz, which is above every 800 mV entry of the vendor table (this chip is
+  * speed bin vf0400: 800 MHz @ 800 mV, 1008 MHz needs 900 mV). Hold the core at 600 MHz: 800 mV in every bin.
+  */
++/* GPU core clock 600 MHz from pll-peri0-600m. CLK_GPU0 is CLK_SET_RATE_NO_REPARENT, so asking for 600 MHz alone
++ * divided pll-gpu (840 MHz) down to 420 MHz. Orange Pi's own 6.6 BSP table runs 400 and 600 MHz at 800 mV on dcdc4,
++ * the voltage the firmware hands over; no voltage is changed here (800/1008 MHz would need 840/960 mV: not used). */
+ &gpu {
+ 	assigned-clocks = <&ccu CLK_GPU0>;
++	assigned-clock-parents = <&ccu CLK_PLL_PERI0_600M>;
+ 	assigned-clock-rates = <600000000>;
+ 	status = "okay";
+ };
+-- 
+2.43.0
+

@@ -2947,8 +2947,12 @@
  * clock has, and pll-gpu came up at 840 MHz, which is above every 800 mV entry of the vendor table (this chip is
  * speed bin vf0400: 800 MHz @ 800 mV, 1008 MHz needs 900 mV). Hold the core at 600 MHz: 800 mV in every bin.
  */
+/* GPU core clock 600 MHz from pll-peri0-600m. CLK_GPU0 is CLK_SET_RATE_NO_REPARENT, so asking for 600 MHz alone
+ * divided pll-gpu (840 MHz) down to 420 MHz. Orange Pi's own 6.6 BSP table runs 400 and 600 MHz at 800 mV on dcdc4,
+ * the voltage the firmware hands over; no voltage is changed here (800/1008 MHz would need 840/960 mV: not used). */
 &gpu {
 	assigned-clocks = <&ccu CLK_GPU0>;
+	assigned-clock-parents = <&ccu CLK_PLL_PERI0_600M>;
 	assigned-clock-rates = <600000000>;
 	status = "okay";
 };

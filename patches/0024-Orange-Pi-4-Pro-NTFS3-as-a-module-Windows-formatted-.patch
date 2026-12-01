@@ -1,0 +1,23 @@
+From 3ed93284cdc7ce15c1cb1d128f3f04b5d5cbeae7 Mon Sep 17 00:00:00 2001
+From: Neo <vehoelite@gmail.com>
+Date: Tue, 1 Dec 2026 10:22:22 -0500
+Subject: [PATCH 24/24] Orange Pi 4 Pro: NTFS3 as a module (Windows-formatted
+ USB drives mount)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/linux-6.18/defconfig | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/configs/linux-6.18/defconfig b/configs/linux-6.18/defconfig
+index f679cab2..6be6d72c 100644
+--- a/configs/linux-6.18/defconfig
++++ b/configs/linux-6.18/defconfig
+@@ -1209,3 +1209,4 @@ CONFIG_SND_SEQUENCER=m
+ CONFIG_NVME_CORE=y
+ CONFIG_BLK_DEV_NVME=y
+ CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y
++CONFIG_NTFS3_FS=m
+-- 
+2.43.0
+

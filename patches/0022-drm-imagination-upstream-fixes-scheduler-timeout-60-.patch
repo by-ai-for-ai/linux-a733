@@ -1,0 +1,126 @@
+From df98e8013b1231f2bc505ab4ca804aa18e3b30ad Mon Sep 17 00:00:00 2001
+From: Neo <vehoelite@gmail.com>
+Date: Tue, 1 Dec 2026 06:00:53 -0500
+Subject: [PATCH] drm/imagination: upstream fixes (scheduler timeout 60 s,
+ hwrtdata 64-byte alignment, non-iomem poll) + log FW context resets
+
+On 6.18 the BXM-4-64 hit 'Job timeout' under load and once 'FW stalled ->
+GPU device lost'. The scheduler timeout (500 ms) was shorter than the
+firmware's own deadline; upstream fixed this and two more issues after
+6.18. 0108 decodes FWCCB 0x2abc0069 (context reset notification), which
+6.18 only printed as unknown.
+
+Not included: 17e2030f3760 (vm_ctx->lock in pvr_vm_map) is already in
+6.18.65; re-applying it lands in pvr_vm_unmap_obj_locked, whose callers
+hold the lock, and deadlocks the GPU on the first unmap.
+
+Verified: 10 min bursty CPU load + continuous GPU rendering (118k frames),
+no timeouts, resets or hangs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../0107-drm-imagination-upstream-fixes.patch | 56 +++++++++++++++++++
+ ...08-drm-imagination-log-context-reset.patch | 28 ++++++++++
+ 2 files changed, 84 insertions(+)
+ create mode 100644 patches/0107-drm-imagination-upstream-fixes.patch
+ create mode 100644 patches/0108-drm-imagination-log-context-reset.patch
+
+diff --git a/patches/0107-drm-imagination-upstream-fixes.patch b/patches/0107-drm-imagination-upstream-fixes.patch
+new file mode 100644
+index 00000000..07bb6ed4
+--- /dev/null
++++ b/patches/0107-drm-imagination-upstream-fixes.patch
+@@ -0,0 +1,56 @@
++Backports from mainline drivers/gpu/drm/imagination (not in 6.18.65), for the A733 BXM-4-64:
++ 2224d6642136 Set scheduler timeout period higher than Firmware timeout (500 ms -> 60 s; the FW detects
++              lockups itself; 500 ms produced 'Job timeout' under load)
++ 6c6200ffebf9 Align rogue_fwif_hwrtdata to 64 bytes
++ b1e4074bfd00 use appropriate poll function for non-iomem
++(17e2030f3760 'acquire vm_ctx->lock before mapping' is already in 6.18.65; applying it again lands in
++ pvr_vm_unmap_obj_locked, whose callers hold the lock -> self-deadlock. Do not add it.)
++
++diff --git a/drivers/gpu/drm/imagination/pvr_power.c b/drivers/gpu/drm/imagination/pvr_power.c
++index a79944579..b2aaccd83 100644
++--- a/drivers/gpu/drm/imagination/pvr_power.c
+++++ b/drivers/gpu/drm/imagination/pvr_power.c
++@@ -58,7 +58,8 @@ pvr_power_send_command(struct pvr_device *pvr_dev, struct rogue_fwif_kccb_cmd *p
++ 		return err;
++ 
++ 	/* Wait for FW to acknowledge. */
++-	return readl_poll_timeout(pvr_dev->fw_dev.power_sync, value, value != 0, 100,
+++	return readx_poll_timeout(READ_ONCE,
+++				  *pvr_dev->fw_dev.power_sync, value, value != 0, 100,
++ 				  POWER_SYNC_TIMEOUT_US);
++ }
++ 
++diff --git a/drivers/gpu/drm/imagination/pvr_queue.c b/drivers/gpu/drm/imagination/pvr_queue.c
++index 7497bca2e..6f61695c4 100644
++--- a/drivers/gpu/drm/imagination/pvr_queue.c
+++++ b/drivers/gpu/drm/imagination/pvr_queue.c
++@@ -15,6 +15,7 @@
++ #include "pvr_rogue_fwif_client.h"
++ 
++ #define MAX_DEADLINE_MS 30000
+++#define SCHED_TIMEOUT_PERIOD (2 * MAX_DEADLINE_MS)
++ 
++ #define CTX_COMPUTE_CCCB_SIZE_LOG2 15
++ #define CTX_FRAG_CCCB_SIZE_LOG2 15
++@@ -1251,7 +1252,7 @@ struct pvr_queue *pvr_queue_create(struct pvr_context *ctx,
++ 		.num_rqs = 1,
++ 		.credit_limit = 64 * 1024,
++ 		.hang_limit = 1,
++-		.timeout = msecs_to_jiffies(500),
+++		.timeout = msecs_to_jiffies(SCHED_TIMEOUT_PERIOD),
++ 		.timeout_wq = pvr_dev->sched_wq,
++ 		.name = "pvr-queue",
++ 		.dev = pvr_dev->base.dev,
++diff --git a/drivers/gpu/drm/imagination/pvr_rogue_fwif.h b/drivers/gpu/drm/imagination/pvr_rogue_fwif.h
++index 5d590c4c2..2f8daa93c 100644
++--- a/drivers/gpu/drm/imagination/pvr_rogue_fwif.h
+++++ b/drivers/gpu/drm/imagination/pvr_rogue_fwif.h
++@@ -2174,7 +2174,7 @@ struct rogue_fwif_hwrtdata {
++ 	bool geom_caches_need_zeroing __aligned(4);
++ 
++ 	struct rogue_fwif_cleanup_ctl cleanup_state __aligned(64);
++-} __aligned(8);
+++} __aligned(64);
++ 
++ /*
++  ******************************************************************************
+diff --git a/patches/0108-drm-imagination-log-context-reset.patch b/patches/0108-drm-imagination-log-context-reset.patch
+new file mode 100644
+index 00000000..fabf678a
+--- /dev/null
++++ b/patches/0108-drm-imagination-log-context-reset.patch
+@@ -0,0 +1,28 @@
++drm/imagination: log FW context reset notifications (reason, data master, flags, fault address)
++6.18 prints them as 'unknown FWCCB command 2abc0069'; decoding them shows what made the GPU firmware reset a context.
++
++diff --git a/drivers/gpu/drm/imagination/pvr_ccb.c b/drivers/gpu/drm/imagination/pvr_ccb.c
++index 2bbdc05a3..57a6bc0d0 100644
++--- a/drivers/gpu/drm/imagination/pvr_ccb.c
+++++ b/drivers/gpu/drm/imagination/pvr_ccb.c
++@@ -149,6 +149,20 @@ process_fwccb_command(struct pvr_device *pvr_dev, struct rogue_fwif_fwccb_cmd *c
++ 		pvr_free_list_process_grow_req(pvr_dev, &cmd->cmd_data.cmd_free_list_gs);
++ 		break;
++ 
+++	case ROGUE_FWIF_FWCCB_CMD_CONTEXT_RESET_NOTIFICATION: {
+++		struct rogue_fwif_fwccb_cmd_context_reset_data *r =
+++			&cmd->cmd_data.cmd_context_reset_notification;
+++
+++		/* The firmware has already reset the context; report why. */
+++		drm_warn(from_pvr_device(pvr_dev),
+++			 "FW reset context %u: reason %u, dm %u, job ref %u, flags %#x%s, pc %#llx, fault %#llx\n",
+++			 r->server_common_context_id, r->reset_reason, r->dm, r->reset_job_ref,
+++			 r->flags,
+++			 (r->flags & ROGUE_FWIF_FWCCB_CMD_CONTEXT_RESET_FLAG_PF) ? " (page fault)" : "",
+++			 (unsigned long long)r->pc_address, (unsigned long long)r->fault_address);
+++		break;
+++	}
+++
++ 	default:
++ 		drm_info(from_pvr_device(pvr_dev), "Received unknown FWCCB command %x\n",
++ 			 cmd->cmd_type);
+-- 
+2.43.0
+
