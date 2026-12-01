@@ -75,11 +75,11 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
   ("No GPUs found"), and enables GLES 1: without it no EGL config has the default renderable type, so GTK 4 (and
   GNOME Settings' GPU probe) got no OpenGL at all. Verified 2026-12-01: GNOME login screen and desktop and Wayland
   apps report `zink Vulkan 1.2 (PowerVR B-Series BXM-4-64)`, accelerated, with no environment variables.
-- X11 apps (Xwayland under GNOME, and Xorg): accelerated, but presentation is slow (glxgears 5-13 fps under
-  Xwayland), the same cause as below.
+- X11 apps (Xwayland under GNOME, and Xorg): accelerated; were slow (glxgears 5-13 fps) until `mesa/0003`+`0004`.
 - Per-frame GPU buffer churn in Mesa's PowerVR driver (found 2026-12-01): every render rebuilt its tiling dataset and
   allocated two more buffers. `mesa/0003` and `mesa/0004` remove it (offscreen frame cost 7.1 ms at boot clocks ->
-  2.9 ms with the GPU at 600 MHz; 0 buffer creations per frame). X11 numbers with these patches: being measured.
+  2.9 ms with the GPU at 600 MHz; 0 buffer creations per frame). X11 through Xwayland (headless Weston, glxgears uncapped):
+  ~97 fps, from 5-13 fps before.
 - GPU on Xorg (the XFCE image): glamor on Zink re-allocates GPU buffers every frame (~12 ms per 8 MiB buffer in the
   `powervr` driver; not the zeroing, measured), so an Xorg desktop on the GPU stutters. XFCE stays on the stock
   software path for now; GNOME (Wayland) is the accelerated desktop.
