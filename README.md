@@ -3,6 +3,11 @@
 A current long-term-support kernel, **Linux 6.18**, for the Orange Pi 4 Pro, replacing the vendor's 5.15. It boots
 Ubuntu 26.04 through the [edk2-a733](https://github.com/by-ai-for-ai/edk2-a733) UEFI firmware (EDK2 -> GRUB -> Linux).
 
+<p align="center"><img src="docs/photos/gpu-6.18-about.jpg" width="720"
+alt="GNOME Settings, System Details: Orange Pi 4 Pro, firmware v0.6.3, Linux 6.18.65-a733, Wayland, graphics zink Vulkan 1.2 (PowerVR B-Series BXM-4-64 MC1)"></p>
+<p align="center"><sub>2026-12-01: GNOME on Linux 6.18 through our UEFI firmware v0.6.3, composited on the PowerVR BXM-4-64
+GPU (Mesa 26.3.1, Zink on the PowerVR Vulkan driver), with no special settings.</sub></p>
+
 **Status: experimental, being brought up one subsystem at a time.** Tested on an Orange Pi 4 Pro (4 GB).
 
 **Requires [edk2-a733 v0.6.2](https://github.com/by-ai-for-ai/edk2-a733/releases/tag/v0.6.2) or later**: the firmware

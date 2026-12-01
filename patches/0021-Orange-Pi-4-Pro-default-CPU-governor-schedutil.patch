@@ -1,0 +1,28 @@
+From 94cce0488d7feb027bade92a2ff9897e5abcfc3d Mon Sep 17 00:00:00 2001
+From: Neo <vehoelite@gmail.com>
+Date: Tue, 1 Dec 2026 05:56:54 -0500
+Subject: [PATCH] Orange Pi 4 Pro: default CPU governor schedutil
+
+Milestone 6 booted with cpufreq.default_governor=powersave so the first boot
+started at the lowest OPP; that line stayed in every 6.18 boot entry and kept
+all cores at 416 MHz (desktop sluggish). Scaling is verified across the whole
+table (voltages at every step), so default to schedutil; under stress-ng all
+cores reach 1794/2002 MHz and the thermal zones throttle as designed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/linux-6.18/defconfig | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/configs/linux-6.18/defconfig b/configs/linux-6.18/defconfig
+index 0cf91422..f679cab2 100644
+--- a/configs/linux-6.18/defconfig
++++ b/configs/linux-6.18/defconfig
+@@ -1208,3 +1208,4 @@ CONFIG_PWRSEQ_SIMPLE=y
+ CONFIG_SND_SEQUENCER=m
+ CONFIG_NVME_CORE=y
+ CONFIG_BLK_DEV_NVME=y
++CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y
+-- 
+2.43.0
+
