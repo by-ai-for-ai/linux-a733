@@ -117,6 +117,8 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
 - **Xorg**: with the GPU enabled there are two DRM devices (display controller and render-only GPU), and Xorg exits
   with "Cannot run in framebuffer mode". The edk2-a733 images ship `/etc/X11/xorg.conf.d/20-a733-display.conf`,
   which selects the display device by path and sets `AutoAddGPU` off.
+- **GPU name**: GNOME Settings shows "Unknown Graphics Controller" for a platform GPU unless udev names it for
+  switcheroo-control; the edk2-a733 images ship `61-a733-gpu-name.rules` (Imagination PowerVR BXM-4-64).
 - **Sound**: Ubuntu's `alsa-base` rule loads `snd-seq` together with `snd`; the kernel config enables the sequencer
   so that rule succeeds (otherwise the HDMI audio driver fails to load).
 
