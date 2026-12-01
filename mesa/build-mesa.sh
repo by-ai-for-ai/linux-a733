@@ -13,6 +13,10 @@
 #  * patches/0001: the BSP display driver is called "sunxi-drm"; without a dril entry EGL/GBM on the display
 #    find no driver. With it they get kmsro, which pairs the display with the GPU (zink on powervr).
 #  * patches/0002: Mesa MR !46329 (BXM-4-64 conformant), so no PVR_I_WANT_A_BROKEN_VULKAN_DRIVER is needed.
+#  * patches/0003 + 0004: the PowerVR driver rebuilt its render-target dataset (~7 GPU buffers) for every dynamic
+#    render, and allocated + freed a command-stream and an SPM-state buffer per render. Through zink that is every
+#    frame. 0003 pools datasets, 0004 reuses small CPU-mapped buffers (zeroed). Offscreen frame cost on the BXM-4-64:
+#    4.77 -> 2.88 ms, GPU buffer creations per frame 7 -> 0.
 #  * gles1 enabled: without it no EGL config carries EGL_OPENGL_ES_BIT, the default EGL_RENDERABLE_TYPE of
 #    eglChooseConfig, so programs that don't ask for a renderable type (GTK 4, hence GNOME Settings' renderer
 #    probe and every GTK 4 app's GL renderer) get "No EGL configuration available".
