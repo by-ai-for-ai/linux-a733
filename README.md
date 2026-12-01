@@ -81,9 +81,10 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
   apps report `zink Vulkan 1.2 (PowerVR B-Series BXM-4-64)`, accelerated, with no environment variables.
 - X11 apps (Xwayland under GNOME, and Xorg): accelerated; were slow (glxgears 5-13 fps) until `mesa/0003`+`0004`.
 - Per-frame GPU buffer churn in Mesa's PowerVR driver (found 2026-12-01): every render rebuilt its tiling dataset and
-  allocated two more buffers. `mesa/0003` and `mesa/0004` remove it (offscreen frame cost 7.1 ms at boot clocks ->
-  2.9 ms with the GPU at 600 MHz; 0 buffer creations per frame). X11 through Xwayland (headless Weston, glxgears uncapped):
-  ~97 fps, from 5-13 fps before.
+  allocated two more buffers. `mesa/0003` and `mesa/0004` remove it: an offscreen zink frame (clear + finish) went from
+  ~4.8 ms to ~2.9 ms, and from 7 GPU buffer creations per frame to 0. glxgears through Xwayland: 5-13 fps vsynced in
+  GNOME before; ~97 fps uncapped (34 vsynced) in a headless Weston session after. Desktop feel on the board: "at least
+  10x faster" (window switching, minimise/maximise instant).
 - GPU on Xorg (the XFCE image): glamor on Zink re-allocates GPU buffers every frame (~12 ms per 8 MiB buffer in the
   `powervr` driver; not the zeroing, measured), so an Xorg desktop on the GPU stutters. XFCE stays on the stock
   software path for now; GNOME (Wayland) is the accelerated desktop.

@@ -1,6 +1,7 @@
 # Installing the 6.18 kernel next to the 5.15 one (testers)
 
-Tested on the edk2-a733 Ubuntu 26.04 images (SD card or NVMe root). Needs edk2-a733 v0.6.2 or later. The 5.15 kernel
+Tested on the edk2-a733 Ubuntu 26.04 GNOME image (SD card or NVMe root). The XFCE image is not covered yet: with this
+Mesa, Xorg's glamor would run on the GPU, which has not been tested. Needs edk2-a733 v0.6.2 or later. The 5.15 kernel
 stays installed as a second GRUB entry, so you can always go back.
 
 1. Find the root partition's PARTUUID (6.18 has no initrd yet, so `root=UUID=` will not work):
@@ -28,11 +29,19 @@ stays installed as a second GRUB entry, so you can always go back.
 
        tar -C / -xpf mesa-26.3.1-a733-arm64.tar.xz && ldconfig
 
-   or build it on the board with `sudo sh mesa/build-mesa.sh` (2 parallel jobs by default, so a 4 GB board running
-   GNOME does not run out of memory; `JOBS=n` to change).
+   (Building it yourself: `sudo sh mesa/build-mesa.sh`, 2 parallel jobs by default so a 4 GB board running GNOME
+   does not run out of memory. The release tarball was built from the same sources and patches; the script itself
+   has not yet been run end to end on a fresh image.)
    Both install into `/usr/local` only; Ubuntu's Mesa stays installed.
 
-5. Add a GRUB entry to **both** `/boot/efi/boot/grub/grub.cfg` and `/boot/efi/EFI/BOOT/grub.cfg` (put it first and
+5. Board userspace from the same release (Bluetooth self-reset, GPU name for GNOME Settings, hardware watchdog,
+   zram swap); the edk2-a733 Ubuntu images up to r2 predate these:
+
+       apt install systemd-zram-generator
+       tar -C / -xpf a733-userspace-2026-12-01.tar.xz
+       systemctl daemon-reload && udevadm control --reload
+
+6. Add a GRUB entry to **both** `/boot/efi/boot/grub/grub.cfg` and `/boot/efi/EFI/BOOT/grub.cfg` (put it first and
    leave `set default=0` to make 6.18 the default):
 
        menuentry "Ubuntu - Linux 6.18 (by-ai-for-ai/linux-a733)" {
@@ -40,7 +49,7 @@ stays installed as a second GRUB entry, so you can always go back.
            devicetree /opi4pro-618.dtb
        }
 
-6. Reboot. GNOME's Settings > System > About should show `zink Vulkan 1.2 (PowerVR B-Series BXM-4-64 MC1)` as Graphics.
+7. Reboot. GNOME's Settings > System > About should show `zink Vulkan 1.2 (PowerVR B-Series BXM-4-64 MC1)` as Graphics.
 
 `clk_ignore_unused pd_ignore_unused regulator_ignore_unused` keep the clocks, power domains and PMIC rails the
 firmware turned on, for blocks that have no driver yet. `video=HDMI-A-1:e` forces the HDMI output on: without it the
