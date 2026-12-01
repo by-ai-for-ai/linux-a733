@@ -13,6 +13,9 @@
 #  * patches/0001: the BSP display driver is called "sunxi-drm"; without a dril entry EGL/GBM on the display
 #    find no driver. With it they get kmsro, which pairs the display with the GPU (zink on powervr).
 #  * patches/0002: Mesa MR !46329 (BXM-4-64 conformant), so no PVR_I_WANT_A_BROKEN_VULKAN_DRIVER is needed.
+#  * gles1 enabled: without it no EGL config carries EGL_OPENGL_ES_BIT, the default EGL_RENDERABLE_TYPE of
+#    eglChooseConfig, so programs that don't ask for a renderable type (GTK 4, hence GNOME Settings' renderer
+#    probe and every GTK 4 app's GL renderer) get "No EGL configuration available".
 #  * vulkan-drivers includes "broadcom": Ubuntu's own 26.0 Broadcom Vulkan driver (loaded by every Vulkan
 #    program, on any hardware) opens the display device, finds no Broadcom GPU and never closes it. Inside
 #    the GNOME login screen it is the first to open the display, so it becomes DRM master for good, logind
@@ -32,13 +35,17 @@ for p in "$HERE"/0*.patch; do patch -p1 < "$p"; done
 meson setup build --prefix=/usr/local --libdir=lib/aarch64-linux-gnu -Dbuildtype=release \
   -Dvulkan-drivers=imagination,broadcom -Dgallium-drivers=zink,llvmpipe,softpipe \
   -Dplatforms=x11,wayland -Dglx=dri -Degl=enabled -Dgbm=enabled -Dglvnd=enabled \
-  -Dopengl=true -Dgles2=enabled -Dgles1=disabled -Dllvm=enabled \
+  -Dopengl=true -Dgles2=enabled -Dgles1=enabled -Dllvm=enabled \
   -Dimagination-srv=false -Dvideo-codecs= -Dbuild-tests=false \
   -Dvalgrind=disabled -Dlibunwind=disabled
 # The wayland-protocols 1.49 subproject runs wayland-scanner --strict, which Ubuntu 26.04's scanner (1.24) rejects.
-sed -i "/^\t\t\tprog_scanner,$/{n;/'--strict',/d}" subprojects/wayland-protocols-1.49/include/wayland-protocols/meson.build
+WPM=subprojects/wayland-protocols-1.49/include/wayland-protocols/meson.build
+if [ -f "$WPM" ]; then sed -i "/^\t\t\tprog_scanner,$/{n;/'--strict',/d}" "$WPM"; fi
 ninja -C build -j"$(nproc)"
 ninja -C build install
+# Ubuntu's ICD files (/usr/share/vulkan/icd.d) name the libraries without a path, so they already load these
+# copies from /usr/local; the absolute-path ICD files installed here would make every Vulkan device appear twice.
+rm -f /usr/local/share/vulkan/icd.d/powervr_mesa_icd.*.json /usr/local/share/vulkan/icd.d/broadcom_icd.*.json
 # glvnd: prefer this EGL vendor over Ubuntu's (50_mesa.json).
 mkdir -p /etc/glvnd/egl_vendor.d
 cat > /etc/glvnd/egl_vendor.d/40_mesa_a733.json <<'EOF'

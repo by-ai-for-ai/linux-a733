@@ -1,0 +1,30 @@
+From 8aa32b66ae6cf0fee27a0d825089c7538326565a Mon Sep 17 00:00:00 2001
+From: Neo <vehoelite@gmail.com>
+Date: Tue, 1 Dec 2026 05:40:38 -0500
+Subject: [PATCH] Orange Pi 4 Pro: zram (compressed swap) as a module
+
+A 4 GB board running GNOME had no swap at all; a large build next to the desktop
+ran it out of memory and the OOM killer took the session down. CONFIG_ZRAM=m
+(zsmalloc, lzo-rle) adds only modules, the kernel image is unchanged.
+Verified: zram0 1.9 GiB swap at priority 100 via systemd-zram-generator.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/linux-6.18/defconfig | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/configs/linux-6.18/defconfig b/configs/linux-6.18/defconfig
+index de7ff9ec..0cf91422 100644
+--- a/configs/linux-6.18/defconfig
++++ b/configs/linux-6.18/defconfig
+@@ -1170,6 +1170,7 @@ CONFIG_CRYPTO_842=m
+ CONFIG_CRYPTO_LZ4=m
+ CONFIG_CRYPTO_LZ4HC=m
+ CONFIG_CRYPTO_ZSTD=m
++CONFIG_ZRAM=m
+ CONFIG_CRYPTO_ANSI_CPRNG=y
+ CONFIG_CRYPTO_USER_API_HASH=m
+ CONFIG_CRYPTO_USER_API_SKCIPHER=m
+-- 
+2.43.0
+

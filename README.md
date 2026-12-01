@@ -12,14 +12,14 @@ switches on the Ethernet PHY's power (AXP8191 DC1SW1), which no kernel other tha
 |---|---|---|
 | 1 | Serial console, SD card root, 8 CPUs, 4 GB, Ubuntu 26.04 userspace (systemd, no failed units) | ✅ 2026-11-30 |
 | 2 | USB: USB 3.1 (xHCI), USB 2 (EHCI/OHCI), the on-board hub, keyboard | ✅ 2026-11-30 |
-| 3 | Ethernet: Motorcomm YT8531, 1 Gbps (needs **edk2-a733 v0.6.2+**, which powers the PHY) | ✅ 2026-11-30 |
+| 3 | Ethernet: Motorcomm YT8531, 1 Gbps (needs **edk2-a733 v0.6.2+**, which powers the PHY); cable pull recovers (EEE off, 2026-12-01) | ✅ 2026-11-30 |
 | 4 | PMIC (AXP8191) driver; every rail pinned to its firmware hand-off voltage (verified register-for-register) | ✅ 2026-11-30 |
 | 5 | HDMI display (vendor DE/HDMI driver; EDID modes, 3440x1440 tested), XFCE desktop | ✅ 2026-11-30 |
 | 6 | PCIe / NVMe: Gen3 x1, NVMe at ~620 MB/s (the firmware hands the link over trained) | ✅ 2026-11-30 |
 | 7 | CPU frequency scaling: little 416-1794 MHz, big up to 2002 MHz; voltages verified at every step | ✅ 2026-11-30 |
 | 8 | WiFi (AIC8800D80 on SDIO, WiFi 6, 2.4/5 GHz) and Bluetooth (UART1) | ✅ 2026-11-30 |
 | 9 | Ethernet jack LEDs (green link / orange activity, offloaded to the PHY) | ✅ 2026-11-30 |
-| 10 | GPU (Imagination BXM-4-64, BVNC 36.56.104.183): kernel `powervr` + firmware; Mesa 26.3.1 from [`mesa/`](mesa/build-mesa.sh): Vulkan 1.2, OpenGL 3.2 / GLES through Zink. GNOME (login screen and desktop), Wayland and X11 apps accelerated with no environment variables | ✅ 2026-12-01 (GNOME) |
+| 10 | GPU (Imagination BXM-4-64, BVNC 36.56.104.183): kernel `powervr` + firmware; Mesa 26.3.1 from [`mesa/`](mesa/build-mesa.sh): Vulkan 1.2, OpenGL 3.2 / GLES through Zink. GNOME (login screen and desktop) and Wayland apps accelerated with no environment variables; X11 apps render on the GPU but present slowly | ✅ 2026-12-01 (GNOME/Wayland) |
 | 11 | HDMI audio (stereo, 48 kHz) | ✅ 2026-11-30 |
 
 The kernel never changes a voltage: the PMIC driver runs, but every AXP8191 rail is pinned (min = max) to the voltage it
@@ -67,8 +67,11 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
 - GPU: Ubuntu 26.04's own Mesa (26.0) predates this GPU core (added in Mesa 26.1). [`mesa/build-mesa.sh`](mesa/build-mesa.sh)
   builds Mesa 26.3.1 into `/usr/local` with two patches; it also carries the fixed Broadcom Vulkan driver, because
   Ubuntu's 26.0 copy leaks a handle to the display device on non-Broadcom boards, which stopped the GNOME login screen
-  ("No GPUs found"). Verified 2026-12-01: GNOME login screen and desktop, Wayland and X11 (Xwayland) apps all report
-  `zink Vulkan 1.2 (PowerVR B-Series BXM-4-64)`, accelerated, with no environment variables.
+  ("No GPUs found"), and enables GLES 1: without it no EGL config has the default renderable type, so GTK 4 (and
+  GNOME Settings' GPU probe) got no OpenGL at all. Verified 2026-12-01: GNOME login screen and desktop and Wayland
+  apps report `zink Vulkan 1.2 (PowerVR B-Series BXM-4-64)`, accelerated, with no environment variables.
+- X11 apps (Xwayland under GNOME, and Xorg): accelerated, but presentation is slow (glxgears 5-13 fps under
+  Xwayland), the same cause as below.
 - GPU on Xorg (the XFCE image): glamor on Zink re-allocates GPU buffers every frame (~12 ms per 8 MiB buffer in the
   `powervr` driver; not the zeroing, measured), so an Xorg desktop on the GPU stutters. XFCE stays on the stock
   software path for now; GNOME (Wayland) is the accelerated desktop.
