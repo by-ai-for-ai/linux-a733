@@ -77,8 +77,11 @@ if [ ! -d aic8800 ]; then
   for p in "$HERE"/aic8800/*.patch; do (cd aic8800/src/SDIO/driver_fw/driver/aic8800 && patch -s -p1 < "$p"); done
 fi
 AIC=$W/aic8800/src/SDIO/driver_fw/driver/aic8800
-"${M[@]}" M="$AIC" CONFIG_AIC8800_BTLPM_SUPPORT=n -j"${JOBS:-$(nproc)}" modules
-"${M[@]}" M="$AIC" CONFIG_AIC8800_BTLPM_SUPPORT=n INSTALL_MOD_PATH="$W/modules" INSTALL_MOD_STRIP=1 \
+# The firmware path is compiled in; the edk2-a733 images keep the AIC8800D80 firmware in /usr/lib/firmware/aic8800d80
+# (the driver's default is the Android /vendor/etc/firmware, where WiFi then fails: "aicbt_patch_table_alloc fail").
+AICFW=CONFIG_AIC_FW_PATH=/usr/lib/firmware/aic8800d80
+"${M[@]}" M="$AIC" CONFIG_AIC8800_BTLPM_SUPPORT=n "$AICFW" -j"${JOBS:-$(nproc)}" modules
+"${M[@]}" M="$AIC" CONFIG_AIC8800_BTLPM_SUPPORT=n "$AICFW" INSTALL_MOD_PATH="$W/modules" INSTALL_MOD_STRIP=1 \
   INSTALL_MOD_DIR=updates/aic8800 modules_install
 echo
 echo "Built $KREL"
