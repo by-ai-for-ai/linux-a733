@@ -2373,8 +2373,10 @@
 	};
 };
 
-/* Orange Pi 4 Pro, as in its working 5.15 device tree: external RGMII clock, generic PHY at address 1, NO PHY reset
- * GPIO (Radxa: PA14 in the SoC file, PH16 on the Cubie A7A), no PHY-ID match. Pins (PH0-PH15, rgmii0) as the A7A. */
+/* Orange Pi 4 Pro: external RGMII clock, generic PHY at address 1, no PHY-ID match. Pins (PH0-PH15, rgmii0) as the
+ * A7A. The PHY reset IS wired: PH16 -> RGMII1_PHYRSTB through a 0-ohm resistor (Rev 1.0 schematic, sheet 08; pointed
+ * out by Alastair D'Silva). Orange Pi's 5.15 device tree leaves it unused and so do we for now: the firmware hands the
+ * PHY over out of reset, and using it here is untested. */
 &gmac0 {
 	/* rgmii-id so the YT8531 driver programs the internal delays below; plain "rgmii" makes it ZERO them
 	 * (RX broke). The MAC glue treats every RGMII variant the same. */
@@ -2979,4 +2981,9 @@
 &gmac0_phy0 {
 	motorcomm,auto-sleep-disabled;
 	motorcomm,keep-pll-enabled;
+	/* No EEE: in low-power idle the PHY may stop the RX clock the MAC runs on. Seen 2026-11-30: after a link
+	 * drop RX stayed frozen (TX fine) until end0 was reset, and the MAC had logged one RX LPI entry/exit on a link
+	 * whose partner does not advertise EEE. A PHY power-cycle did not reproduce it (6/6 recovered). */
+	eee-broken-100tx;
+	eee-broken-1000t;
 };

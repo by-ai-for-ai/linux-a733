@@ -1,0 +1,50 @@
+From 8a067821784bfb8886198b0c8ca75727fb1b8e1c Mon Sep 17 00:00:00 2001
+From: Neo <vehoelite@gmail.com>
+Date: Tue, 1 Dec 2026 03:41:23 -0500
+Subject: [PATCH 19/19] Orange Pi 4 Pro: Ethernet EEE off; PHY reset is wired
+ to PH16 (comment)
+
+EEE off on the YT8531 (eee-broken-100tx/1000t): after a real link drop RX
+stayed frozen until end0 was reset, and the MAC had logged an RX LPI
+entry/exit on a link whose partner does not advertise EEE. Not yet proven
+against a real drop.
+
+The PHY reset comment said there is no reset GPIO; per the Rev 1.0
+schematic (sheet 08) PH16 drives RGMII1_PHYRSTB through a 0-ohm resistor,
+as Alastair D'Silva pointed out. Still unused, as in Orange Pi's 5.15 tree.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index 30f4ad56..a038b862 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -2373,8 +2373,10 @@
+ 	};
+ };
+ 
+-/* Orange Pi 4 Pro, as in its working 5.15 device tree: external RGMII clock, generic PHY at address 1, NO PHY reset
+- * GPIO (Radxa: PA14 in the SoC file, PH16 on the Cubie A7A), no PHY-ID match. Pins (PH0-PH15, rgmii0) as the A7A. */
++/* Orange Pi 4 Pro: external RGMII clock, generic PHY at address 1, no PHY-ID match. Pins (PH0-PH15, rgmii0) as the
++ * A7A. The PHY reset IS wired: PH16 -> RGMII1_PHYRSTB through a 0-ohm resistor (Rev 1.0 schematic, sheet 08; pointed
++ * out by Alastair D'Silva). Orange Pi's 5.15 device tree leaves it unused and so do we for now: the firmware hands the
++ * PHY over out of reset, and using it here is untested. */
+ &gmac0 {
+ 	/* rgmii-id so the YT8531 driver programs the internal delays below; plain "rgmii" makes it ZERO them
+ 	 * (RX broke). The MAC glue treats every RGMII variant the same. */
+@@ -2979,4 +2981,9 @@
+ &gmac0_phy0 {
+ 	motorcomm,auto-sleep-disabled;
+ 	motorcomm,keep-pll-enabled;
++	/* No EEE: in low-power idle the PHY may stop the RX clock the MAC runs on. Seen 2026-11-30: after a link
++	 * drop RX stayed frozen (TX fine) until end0 was reset, and the MAC had logged one RX LPI entry/exit on a link
++	 * whose partner does not advertise EEE. A PHY power-cycle did not reproduce it (6/6 recovered). */
++	eee-broken-100tx;
++	eee-broken-1000t;
+ };
+-- 
+2.43.0
+
