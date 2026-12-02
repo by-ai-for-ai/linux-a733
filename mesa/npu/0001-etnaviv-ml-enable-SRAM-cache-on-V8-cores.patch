@@ -1,7 +1,7 @@
 From 07d535f399526cda3636d220e8ec9e83964df527 Mon Sep 17 00:00:00 2001
 From: Phong LE <ple@baylibre.com>
 Date: Tue, 1 Dec 2026 15:26:17 +0100
-Subject: [PATCH 01/14] etnaviv/ml: enable SRAM cache on V8 cores
+Subject: [PATCH 01/15] etnaviv/ml: enable SRAM cache on V8 cores
 
 Enable kernel and image caching on V8 cores when the coefficients and
 input tile fit in on-chip SRAM (SRAM_CACHE_MODE_FULL_CACHE), and allow

@@ -1,0 +1,65 @@
+From 1e15c7b167f9bda2695f2fbf01c6657cabc93e2a Mon Sep 17 00:00:00 2001
+From: Jacob George <jacob@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 17:32:13 -0500
+Subject: [PATCH 15/15] etnaviv/ml: stage CPU layout conversions in cached
+ memory
+
+The CPU transpose read the write-combined buffer mapping one byte at a
+time in output order. For the 150x150x32 input of SSD MobileNet v2 this
+took about 22 ms. Copy the source to cached memory first and write the
+destination sequentially.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gallium/drivers/etnaviv/etnaviv_ml.c | 35 +++++++++++++++++-------
+ 1 file changed, 25 insertions(+), 10 deletions(-)
+
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml.c b/src/gallium/drivers/etnaviv/etnaviv_ml.c
+index 5762bb6..7c1bcbc 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml.c
+@@ -967,16 +967,31 @@ etna_ml_tp_on_cpu(struct pipe_context *pctx, const struct etna_vip_instruction *
+    uint8_t *out = pipe_buffer_map_range(pctx, operation->output, operation->output_offset, size,
+                                         PIPE_MAP_WRITE, &out_transfer);
+ 
+-   for (unsigned x = 0; x < w; x++)
+-      for (unsigned y = 0; y < h; y++)
+-         for (unsigned z = 0; z < c; z++) {
+-            unsigned nhwc = (x * h + y) * c + z;
+-            unsigned planar = (z * w + x) * h + y;
+-            if (operation->tp_type == ETNA_ML_TP_TRANSPOSE)
+-               out[planar] = in[nhwc];
+-            else
+-               out[nhwc] = in[planar];
+-         }
++   /* The mappings are write-combined: read the source once with memcpy and
++    * write the destination in order.
++    */
++   uint8_t *src = malloc(size);
++   if (!src) {
++      pipe_buffer_unmap(pctx, out_transfer);
++      pipe_buffer_unmap(pctx, in_transfer);
++      return;
++   }
++   memcpy(src, in, size);
++
++   if (operation->tp_type == ETNA_ML_TP_TRANSPOSE) {
++      uint8_t *dst = out;
++      for (unsigned z = 0; z < c; z++)
++         for (unsigned x = 0; x < w; x++)
++            for (unsigned y = 0; y < h; y++)
++               *dst++ = src[(x * h + y) * c + z];
++   } else {
++      uint8_t *dst = out;
++      for (unsigned x = 0; x < w; x++)
++         for (unsigned y = 0; y < h; y++)
++            for (unsigned z = 0; z < c; z++)
++               *dst++ = src[(z * w + x) * h + y];
++   }
++   free(src);
+ 
+    pipe_buffer_unmap(pctx, out_transfer);
+    pipe_buffer_unmap(pctx, in_transfer);
+-- 
+2.43.0
+

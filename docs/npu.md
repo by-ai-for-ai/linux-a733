@@ -32,7 +32,7 @@ Method:
 |---|---|---|---|
 | `in/out_image_y_stride` | image height | channel plane size (w × h), 16 bits | Vendor writes 50176 for 224×224. With the height, a 112×112×32 output touched exactly 112×112 + 31×112 bytes. |
 | post-multiplier shift | 127 − exponent (+1) | biased float exponent of the scale | Vendor op 0 has 117 (≈2⁻¹⁰); all-zero output became bit-exact. BayLibre found the same on the T527 (`NN_FLOAT_POST_MULT`). |
-| tile height | up to 4 rows | at most 3 rows | With 4, some 1×1 convolutions never finish (FE, SH, NN busy); 3, 2 and 1 are all bit-exact. |
+| tile height | up to 4 rows | at most 3 rows for 1x1 kernels | With 4, some 1×1 convolutions never finish (FE, SH, NN busy); 3, 2 and 1 are all bit-exact. |
 | stride 2 | TP reshuffle or first-pixel pooling | native: word 20 bit 30, full-resolution sizes, real output strides | Set on every vendor stride-2 op and no stride-1 op. A numpy reference matched the hardware's even-phase output bit for bit. |
 | image offset | 4 bits | 5 bits (bit 4 in word 18 bits 29/30) | `NN_INIMAGE_OFFSET_BITS=5`; offset 0 with those bits set behaved as −16. |
 
@@ -42,10 +42,11 @@ must be submitted first. TP-only operations (standalone ReLU/abs/logistic/pad) a
 
 ## Results (Orange Pi 4 Pro, 2026-12-02)
 
-- MobileNetV1 quant: identical to the CPU on all 1001 outputs, 10.6 ms (CPU, 4 cores: 27 ms);
+- MobileNetV1 quant: identical to the CPU on all 1001 outputs, 6.0 ms (CPU, 4 cores: 27 ms);
   grace_hopper → "military uniform 0.870588".
-- SSD MobileNet v2 and SSDLite MobileDet: same detections as the CPU.
-- Mesa's Teflon per-layer tests (tolerance 6): 1147 of 1175 pass. 6 more cannot run on the CPU
+- SSD MobileNet v2 (32 ms, CPU 44 ms) and SSDLite MobileDet (53 ms, CPU 68 ms): same detections as the CPU.
+- Frigate (`teflon_tfl` detector, its default MobileDet model): detects on a live camera.
+- Mesa's Teflon per-layer tests (tolerance 6): 1153 of 1175 pass. 6 more cannot run on the CPU
   reference with random input. Most remaining failures are also expected failures on the i.MX8M Plus.
 
-Next: speed on detectors (fewer graph partitions, larger tiles, the NPU's own transpose), then Frigate.
+Next: speed (the vendor's packed 1x1 layout and taller tiles, chained jobs, the NPU's own transpose).

@@ -1,7 +1,7 @@
 From d0e630f9120255f0d0a4bd5d2207227f2f930154 Mon Sep 17 00:00:00 2001
 From: Zmicier Prybysh <zprybysh@baylibre.com>
 Date: Mon, 23 Nov 2026 11:33:46 +0100
-Subject: [PATCH 05/14] etnaviv/ml: apply depthwise stride-two padding offset
+Subject: [PATCH 05/15] etnaviv/ml: apply depthwise stride-two padding offset
  on V7
 
 V7 runs stride-two depthwise convolutions as stride-one jobs followed by

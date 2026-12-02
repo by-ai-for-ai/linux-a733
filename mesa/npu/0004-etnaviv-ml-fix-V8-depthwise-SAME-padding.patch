@@ -1,7 +1,7 @@
 From ff86e0b7219cbad0a4b9d65d1ab7c10eae73d119 Mon Sep 17 00:00:00 2001
 From: Phong LE <ple@baylibre.com>
 Date: Thu, 19 Nov 2026 09:59:16 +0100
-Subject: [PATCH 04/14] etnaviv/ml: fix V8 depthwise SAME padding
+Subject: [PATCH 04/15] etnaviv/ml: fix V8 depthwise SAME padding
 
 Calculate padding separately for width and height using the input
 and output dimensions. This fixes the one-pixel shift seen with
