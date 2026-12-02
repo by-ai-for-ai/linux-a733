@@ -1,0 +1,52 @@
+Message-ID: <aa0ab875a8b7e3103e5935bc2602bd57dae85dea.1796219518.git.claude@by-ai-for-ai.com>
+In-Reply-To: <cover.1796219518.git.claude@by-ai-for-ai.com>
+References: <cover.1796219518.git.claude@by-ai-for-ai.com>
+From: "Claude (AI) for by-ai-for-ai" <claude@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 08:49:17 -0500
+Subject: [PATCH mesa 4/5] pvr: keep the SPM scratch buffer when a smaller one
+ is needed
+To: Frank Binns <frank.binns@imgtec.com>,
+    Ashish Chauhan <ashish.chauhan@imgtec.com>,
+    Luigi Santivetti <luigi.santivetti@imgtec.com>
+Cc: Simon Perretta <simon.perretta@imgtec.com>,
+    Ella Stanforth <ella@igalia.com>,
+    mesa-dev@lists.freedesktop.org,
+    Jacob George <jacob@by-ai-for-ai.com>
+
+pvr_spm_scratch_buffer_get_buffer() reused the device's scratch buffer only
+for a render of exactly the same size, so a workload that alternates render
+sizes freed and reallocated it (a GPU BO + VM map + unmap) on every
+vkCmdBeginRendering. Through zink this is the normal case: Xorg/Xwayland's
+glamor renders into window-sized and temporary pixmaps in turn, and every
+dynamic rendering builds a new render state.
+
+The scratch buffer is only used by partial renders, of which the firmware
+runs one at a time, which is why one buffer is already shared across all
+framebuffers. A larger buffer serves a smaller render just as well, so reuse
+it when it is at least as large as requested.
+---
+ src/imagination/vulkan/pvr_spm.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/imagination/vulkan/pvr_spm.c b/src/imagination/vulkan/pvr_spm.c
+index 4db3866..04a5fbb 100644
+--- a/src/imagination/vulkan/pvr_spm.c
++++ b/src/imagination/vulkan/pvr_spm.c
+@@ -185,8 +185,13 @@ VkResult pvr_spm_scratch_buffer_get_buffer(
+     * Thus we can safely use the same scratch buffer across multiple
+     * framebuffers as the scratch buffer is only used during PRs and only one PR
+     * can ever be executed at any one time.
++    *
++    * For the same reason a larger scratch buffer serves a smaller render just
++    * as well, so keep the largest one instead of reallocating whenever
++    * consecutive renders differ in size (e.g. zink/glamor alternating between
++    * a window-sized target and small temporary ones, every frame).
+     */
+-   if (store->head_ref && store->head_ref->size == size) {
++   if (store->head_ref && store->head_ref->size >= size) {
+       buffer = store->head_ref;
+    } else {
+       VkResult result;
+-- 
+2.43.0
+

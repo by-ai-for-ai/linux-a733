@@ -1,0 +1,241 @@
+Message-ID: <af7f5d3d6b7128e052fa3549471df89a5d926a2d.1796219518.git.claude@by-ai-for-ai.com>
+In-Reply-To: <cover.1796219518.git.claude@by-ai-for-ai.com>
+References: <cover.1796219518.git.claude@by-ai-for-ai.com>
+From: "Claude (AI) for by-ai-for-ai" <claude@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 08:49:17 -0500
+Subject: [PATCH mesa 1/5] pvr: reuse render target datasets across dynamic
+ renders
+To: Frank Binns <frank.binns@imgtec.com>,
+    Ashish Chauhan <ashish.chauhan@imgtec.com>,
+    Luigi Santivetti <luigi.santivetti@imgtec.com>
+Cc: Simon Perretta <simon.perretta@imgtec.com>,
+    Ella Stanforth <ella@igalia.com>,
+    mesa-dev@lists.freedesktop.org,
+    Jacob George <jacob@by-ai-for-ai.com>
+
+Dynamic rendering creates a new pvr_render_state for every vkCmdBeginRendering,
+so its render targets never hit the per-render-state dataset cache and every
+render pass rebuilt its HWRT dataset (~7 BO allocations + VM maps + a kernel
+HWRT dataset). Through zink that is every frame: a clear+finish loop cost
+7 ms/frame and X11 apps under Xwayland ran at 5-13 fps on a BXM-4-64.
+
+Keep idle datasets per device (up to 8, most recently used first) and hand
+them out again for a render of the same size/samples/layers. Datasets go back
+to the pool when their render state is freed (command buffer reset/free, i.e.
+after the GPU is done), the same lifetime the VkFramebuffer path already relies
+on when it reuses a dataset for successive renders.
+---
+ src/imagination/vulkan/pvr_arch_cmd_buffer.c | 20 ++++--
+ src/imagination/vulkan/pvr_arch_device.c     |  6 ++
+ src/imagination/vulkan/pvr_device.h          |  5 ++
+ src/imagination/vulkan/pvr_rt_dataset.c      | 69 ++++++++++++++++++++
+ src/imagination/vulkan/pvr_rt_dataset.h      | 21 +++++-
+ 5 files changed, 114 insertions(+), 7 deletions(-)
+
+diff --git a/src/imagination/vulkan/pvr_arch_cmd_buffer.c b/src/imagination/vulkan/pvr_arch_cmd_buffer.c
+index 0ebb05a..ae65c4d 100644
+--- a/src/imagination/vulkan/pvr_arch_cmd_buffer.c
++++ b/src/imagination/vulkan/pvr_arch_cmd_buffer.c
+@@ -3416,12 +3416,20 @@ static inline VkResult pvr_render_targets_datasets_create(
+       if (render_target->valid_mask & BITFIELD_BIT(view_idx))
+          continue;
+ 
+-      result = pvr_arch_render_target_dataset_create(device,
+-                                                     rstate->width,
+-                                                     rstate->height,
+-                                                     hw_render->sample_count,
+-                                                     layers,
+-                                                     &rt_dataset);
++      rt_dataset = pvr_rt_dataset_cache_get(device,
++                                            rstate->width,
++                                            rstate->height,
++                                            hw_render->sample_count,
++                                            layers);
++      if (rt_dataset)
++         result = VK_SUCCESS;
++      else
++         result = pvr_arch_render_target_dataset_create(device,
++                                                        rstate->width,
++                                                        rstate->height,
++                                                        hw_render->sample_count,
++                                                        layers,
++                                                        &rt_dataset);
+       if (result != VK_SUCCESS) {
+          pvr_render_targets_datasets_destroy(render_target);
+          pthread_mutex_unlock(&render_target->mutex);
+diff --git a/src/imagination/vulkan/pvr_arch_device.c b/src/imagination/vulkan/pvr_arch_device.c
+index ce27d59..6cd38b1 100644
+--- a/src/imagination/vulkan/pvr_arch_device.c
++++ b/src/imagination/vulkan/pvr_arch_device.c
+@@ -849,6 +849,7 @@ VkResult PVR_PER_ARCH(create_device)(struct pvr_physical_device *pdevice,
+ 
+    simple_mtx_init(&device->rs_mtx, mtx_plain);
+    list_inithead(&device->render_states);
++   pvr_rt_dataset_cache_init(device);
+ 
+    *pDevice = pvr_device_to_handle(device);
+ 
+@@ -940,6 +941,11 @@ void PVR_PER_ARCH(destroy_device)(struct pvr_device *device,
+    simple_mtx_unlock(&device->rs_mtx);
+    simple_mtx_destroy(&device->rs_mtx);
+ 
++   /* After the render states above have returned their datasets, and before
++    * the global free list they use is destroyed.
++    */
++   pvr_rt_dataset_cache_finish(device);
++
+    pvr_device_dummy_rt_finish(device);
+    pvr_arch_border_color_table_finish(device);
+    pvr_robustness_buffer_finish(device);
+diff --git a/src/imagination/vulkan/pvr_device.h b/src/imagination/vulkan/pvr_device.h
+index 36c6bad..9ed21ec 100644
+--- a/src/imagination/vulkan/pvr_device.h
++++ b/src/imagination/vulkan/pvr_device.h
+@@ -204,6 +204,11 @@ struct pvr_device {
+    simple_mtx_t rs_mtx;
+    struct list_head render_states;
+ 
++   /* Idle render target datasets for reuse, see pvr_rt_dataset_cache_get(). */
++   simple_mtx_t rt_dataset_cache_mtx;
++   struct list_head rt_dataset_cache;
++   uint32_t rt_dataset_cache_count;
++
+    /* Data Source for GPU tracing */
+    struct pvr_ds_device ds;
+ };
+diff --git a/src/imagination/vulkan/pvr_rt_dataset.c b/src/imagination/vulkan/pvr_rt_dataset.c
+index 8f110ce..45646ca 100644
+--- a/src/imagination/vulkan/pvr_rt_dataset.c
++++ b/src/imagination/vulkan/pvr_rt_dataset.c
+@@ -60,6 +60,75 @@ void pvr_rt_vheap_rtc_data_fini(struct pvr_rt_dataset *rt_dataset)
+    rt_dataset->vheap_rtc_bo = NULL;
+ }
+ 
++#define PVR_RT_DATASET_CACHE_MAX 8
++
++void pvr_rt_dataset_cache_init(struct pvr_device *device)
++{
++   simple_mtx_init(&device->rt_dataset_cache_mtx, mtx_plain);
++   list_inithead(&device->rt_dataset_cache);
++   device->rt_dataset_cache_count = 0;
++}
++
++struct pvr_rt_dataset *pvr_rt_dataset_cache_get(struct pvr_device *device,
++                                                uint32_t width,
++                                                uint32_t height,
++                                                uint32_t samples,
++                                                uint32_t layers)
++{
++   struct pvr_rt_dataset *found = NULL;
++
++   simple_mtx_lock(&device->rt_dataset_cache_mtx);
++   list_for_each_entry (struct pvr_rt_dataset,
++                        rt_dataset,
++                        &device->rt_dataset_cache,
++                        cache_link) {
++      if (rt_dataset->width == width && rt_dataset->height == height &&
++          rt_dataset->samples == samples && rt_dataset->layers == layers) {
++         list_del(&rt_dataset->cache_link);
++         device->rt_dataset_cache_count--;
++         found = rt_dataset;
++         break;
++      }
++   }
++   simple_mtx_unlock(&device->rt_dataset_cache_mtx);
++
++   return found;
++}
++
++void pvr_rt_dataset_cache_put(struct pvr_rt_dataset *rt_dataset)
++{
++   struct pvr_device *device = rt_dataset->device;
++   struct pvr_rt_dataset *evict = NULL;
++
++   simple_mtx_lock(&device->rt_dataset_cache_mtx);
++   /* Most recently used first; evict the oldest beyond the limit. */
++   list_add(&rt_dataset->cache_link, &device->rt_dataset_cache);
++   if (++device->rt_dataset_cache_count > PVR_RT_DATASET_CACHE_MAX) {
++      evict = list_last_entry(&device->rt_dataset_cache,
++                              struct pvr_rt_dataset,
++                              cache_link);
++      list_del(&evict->cache_link);
++      device->rt_dataset_cache_count--;
++   }
++   simple_mtx_unlock(&device->rt_dataset_cache_mtx);
++
++   if (evict)
++      pvr_render_target_dataset_destroy(evict);
++}
++
++void pvr_rt_dataset_cache_finish(struct pvr_device *device)
++{
++   list_for_each_entry_safe (struct pvr_rt_dataset,
++                             rt_dataset,
++                             &device->rt_dataset_cache,
++                             cache_link) {
++      list_del(&rt_dataset->cache_link);
++      pvr_render_target_dataset_destroy(rt_dataset);
++   }
++   device->rt_dataset_cache_count = 0;
++   simple_mtx_destroy(&device->rt_dataset_cache_mtx);
++}
++
+ void pvr_render_target_dataset_destroy(struct pvr_rt_dataset *rt_dataset)
+ {
+    struct pvr_device *device = rt_dataset->device;
+diff --git a/src/imagination/vulkan/pvr_rt_dataset.h b/src/imagination/vulkan/pvr_rt_dataset.h
+index c0e56aa..6583fb6 100644
+--- a/src/imagination/vulkan/pvr_rt_dataset.h
++++ b/src/imagination/vulkan/pvr_rt_dataset.h
+@@ -11,6 +11,7 @@
+ #include <stdbool.h>
+ 
+ #include "util/bitscan.h"
++#include "util/list.h"
+ 
+ #include "pvr_framebuffer.h"
+ #include "pvr_rogue_fw.h"
+@@ -24,6 +25,9 @@ struct pvr_winsys_rt_dataset;
+ struct pvr_rt_dataset {
+    struct pvr_device *device;
+ 
++   /* Link in pvr_device::rt_dataset_cache while the dataset is idle. */
++   struct list_head cache_link;
++
+    /* RT dataset information */
+    uint32_t width;
+    uint32_t height;
+@@ -70,6 +74,21 @@ void pvr_rt_vheap_rtc_data_fini(struct pvr_rt_dataset *rt_dataset);
+ 
+ void pvr_render_target_dataset_destroy(struct pvr_rt_dataset *rt_dataset);
+ 
++/* Idle datasets are kept per device and handed out again for a render of the
++ * same size, sample count and layer count. Dynamic rendering creates a new
++ * render state for every vkCmdBeginRendering, so without this every render
++ * pass (every frame, through zink) rebuilt its whole dataset: ~7 BO
++ * allocations, VM maps and a kernel HWRT dataset.
++ */
++struct pvr_rt_dataset *pvr_rt_dataset_cache_get(struct pvr_device *device,
++                                                uint32_t width,
++                                                uint32_t height,
++                                                uint32_t samples,
++                                                uint32_t layers);
++void pvr_rt_dataset_cache_put(struct pvr_rt_dataset *rt_dataset);
++void pvr_rt_dataset_cache_init(struct pvr_device *device);
++void pvr_rt_dataset_cache_finish(struct pvr_device *device);
++
+ static inline void
+ pvr_render_targets_datasets_destroy(struct pvr_render_target *render_target)
+ {
+@@ -77,7 +96,7 @@ pvr_render_targets_datasets_destroy(struct pvr_render_target *render_target)
+       struct pvr_rt_dataset *rt_dataset = render_target->rt_dataset[valid_idx];
+ 
+       if (rt_dataset && render_target->valid_mask & BITFIELD_BIT(valid_idx))
+-         pvr_render_target_dataset_destroy(rt_dataset);
++         pvr_rt_dataset_cache_put(rt_dataset);
+ 
+       render_target->rt_dataset[valid_idx] = NULL;
+       render_target->valid_mask &= ~BITFIELD_BIT(valid_idx);
+-- 
+2.43.0
+

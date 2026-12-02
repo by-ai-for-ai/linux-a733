@@ -1,0 +1,250 @@
+Message-ID: <67802d30953603ab08147cb85e275e290d7bd8f6.1796219518.git.claude@by-ai-for-ai.com>
+In-Reply-To: <cover.1796219518.git.claude@by-ai-for-ai.com>
+References: <cover.1796219518.git.claude@by-ai-for-ai.com>
+From: "Claude (AI) for by-ai-for-ai" <claude@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 08:49:17 -0500
+Subject: [PATCH mesa 2/5] pvr: reuse small CPU-mapped BOs (command streams,
+ SPM state)
+To: Frank Binns <frank.binns@imgtec.com>,
+    Ashish Chauhan <ashish.chauhan@imgtec.com>,
+    Luigi Santivetti <luigi.santivetti@imgtec.com>
+Cc: Simon Perretta <simon.perretta@imgtec.com>,
+    Ella Stanforth <ella@igalia.com>,
+    mesa-dev@lists.freedesktop.org,
+    Jacob George <jacob@by-ai-for-ai.com>
+
+Through zink every render allocated and freed a 4 KiB control-stream BO and a
+32-byte SPM background-object BO: each a CREATE_BO, CPU mmap and GPU VM map on
+allocation and the reverse on free (measured: exactly these two per frame on a
+BXM-4-64 after the dataset pool). Keep up to 64 freed CPU-mapped BOs of at most
+64 KiB per device and hand them out again for the same heap/size/alignment,
+zeroed like a fresh kernel-zeroed buffer. BOs are only freed once the GPU is done
+with them, so they are reusable at that point; the cache is emptied at device
+destruction, after which frees go straight to the kernel.
+---
+ src/imagination/vulkan/pvr_arch_device.c |   3 +
+ src/imagination/vulkan/pvr_bo.c          | 112 ++++++++++++++++++++++-
+ src/imagination/vulkan/pvr_bo.h          |  13 +++
+ src/imagination/vulkan/pvr_device.h      |   6 ++
+ 4 files changed, 132 insertions(+), 2 deletions(-)
+
+diff --git a/src/imagination/vulkan/pvr_arch_device.c b/src/imagination/vulkan/pvr_arch_device.c
+index 6cd38b1..352c870 100644
+--- a/src/imagination/vulkan/pvr_arch_device.c
++++ b/src/imagination/vulkan/pvr_arch_device.c
+@@ -850,6 +850,7 @@ VkResult PVR_PER_ARCH(create_device)(struct pvr_physical_device *pdevice,
+    simple_mtx_init(&device->rs_mtx, mtx_plain);
+    list_inithead(&device->render_states);
+    pvr_rt_dataset_cache_init(device);
++   pvr_bo_cache_init(device);
+ 
+    *pDevice = pvr_device_to_handle(device);
+ 
+@@ -967,6 +968,8 @@ void PVR_PER_ARCH(destroy_device)(struct pvr_device *device,
+    pvr_bo_suballocator_fini(&device->suballoc_transfer);
+    pvr_bo_suballocator_fini(&device->suballoc_pds);
+    pvr_bo_suballocator_fini(&device->suballoc_general);
++   /* Last: everything above may still free (and so cache) small BOs. */
++   pvr_bo_cache_finish(device);
+    pvr_bo_store_destroy(device);
+    pvr_winsys_destroy(device->ws);
+    p_atomic_dec(&device->instance->active_device_count);
+diff --git a/src/imagination/vulkan/pvr_bo.c b/src/imagination/vulkan/pvr_bo.c
+index 629c4f8..2ac0e6f 100644
+--- a/src/imagination/vulkan/pvr_bo.c
++++ b/src/imagination/vulkan/pvr_bo.c
+@@ -338,6 +338,89 @@ static inline void pvr_bo_free_bo(const struct pvr_device *const device,
+  *
+  * \sa #pvr_bo_free()
+  */
++/* Command streams (4 KiB) and SPM background-object state are allocated and
++ * freed for every render through zink: each one cost a CREATE_BO, a CPU mmap,
++ * a GPU VM map and the reverse on free. Keep small CPU-mapped buffers instead
++ * and hand them out again, zeroed like a fresh buffer. A BO is only freed
++ * once the GPU is done with it (command buffer reset/free), which is when it
++ * becomes reusable.
++ */
++#define PVR_BO_CACHE_MAX_SIZE (64 * 1024)
++#define PVR_BO_CACHE_MAX_COUNT 64
++
++void pvr_bo_cache_init(struct pvr_device *device)
++{
++   simple_mtx_init(&device->bo_cache_mtx, mtx_plain);
++   list_inithead(&device->bo_cache);
++   device->bo_cache_count = 0;
++   device->bo_cache_enabled = true;
++}
++
++static inline bool pvr_bo_is_cacheable(uint64_t size, uint64_t flags)
++{
++   return flags == PVR_BO_ALLOC_FLAG_CPU_MAPPED &&
++          size <= PVR_BO_CACHE_MAX_SIZE;
++}
++
++static struct pvr_bo *pvr_bo_cache_get(struct pvr_device *device,
++                                       struct pvr_winsys_heap *heap,
++                                       uint64_t size,
++                                       uint64_t alignment)
++{
++   struct pvr_bo *found = NULL;
++
++   /* BOs are also allocated during device creation, before
++    * pvr_bo_cache_init(): the (zeroed) list is not initialised yet.
++    */
++   if (!device->bo_cache_enabled)
++      return NULL;
++
++   simple_mtx_lock(&device->bo_cache_mtx);
++   list_for_each_entry (struct pvr_bo, bo, &device->bo_cache, cache_link) {
++      if (bo->cache_heap == heap && bo->cache_size == size &&
++          bo->cache_alignment == alignment) {
++         list_del(&bo->cache_link);
++         device->bo_cache_count--;
++         found = bo;
++         break;
++      }
++   }
++   simple_mtx_unlock(&device->bo_cache_mtx);
++
++   return found;
++}
++
++static bool pvr_bo_cache_put(struct pvr_device *device, struct pvr_bo *pvr_bo)
++{
++   bool kept = false;
++
++   simple_mtx_lock(&device->bo_cache_mtx);
++   if (device->bo_cache_enabled &&
++       device->bo_cache_count < PVR_BO_CACHE_MAX_COUNT) {
++      list_add(&pvr_bo->cache_link, &device->bo_cache);
++      device->bo_cache_count++;
++      kept = true;
++   }
++   simple_mtx_unlock(&device->bo_cache_mtx);
++
++   return kept;
++}
++
++static void pvr_bo_destroy(struct pvr_device *device, struct pvr_bo *pvr_bo);
++
++void pvr_bo_cache_finish(struct pvr_device *device)
++{
++   simple_mtx_lock(&device->bo_cache_mtx);
++   device->bo_cache_enabled = false;
++   list_for_each_entry_safe (struct pvr_bo, bo, &device->bo_cache, cache_link) {
++      list_del(&bo->cache_link);
++      pvr_bo_destroy(device, bo);
++   }
++   device->bo_cache_count = 0;
++   simple_mtx_unlock(&device->bo_cache_mtx);
++   simple_mtx_destroy(&device->bo_cache_mtx);
++}
++
+ VkResult pvr_bo_alloc(struct pvr_device *device,
+                       struct pvr_winsys_heap *heap,
+                       uint64_t size,
+@@ -348,6 +431,18 @@ VkResult pvr_bo_alloc(struct pvr_device *device,
+    struct pvr_bo *pvr_bo;
+    VkResult result;
+ 
++   if (pvr_bo_is_cacheable(size, flags)) {
++      pvr_bo = pvr_bo_cache_get(device, heap, size, alignment);
++      if (pvr_bo) {
++         /* Same contents as a freshly created (kernel-zeroed) buffer. */
++         memset(pvr_bo->bo->map, 0, pvr_bo->bo->size);
++         pvr_bo->ref_count = 1;
++         pvr_bo_store_insert(device->bo_store, pvr_bo);
++         *pvr_bo_out = pvr_bo;
++         return VK_SUCCESS;
++      }
++   }
++
+    pvr_bo = pvr_bo_alloc_bo(device);
+    if (!pvr_bo) {
+       result = vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+@@ -381,6 +476,11 @@ VkResult pvr_bo_alloc(struct pvr_device *device,
+    if (result != VK_SUCCESS)
+       goto err_heap_free;
+ 
++   pvr_bo->cacheable = pvr_bo_is_cacheable(size, flags);
++   pvr_bo->cache_heap = heap;
++   pvr_bo->cache_size = size;
++   pvr_bo->cache_alignment = alignment;
++
+    pvr_bo_store_insert(device->bo_store, pvr_bo);
+    *pvr_bo_out = pvr_bo;
+ 
+@@ -475,12 +575,20 @@ void pvr_bo_free(struct pvr_device *device, struct pvr_bo *pvr_bo)
+    if (!p_atomic_dec_zero(&pvr_bo->ref_count))
+       return;
+ 
++   pvr_bo_store_remove(device->bo_store, pvr_bo);
++
++   if (pvr_bo->cacheable && pvr_bo_cache_put(device, pvr_bo))
++      return;
++
++   pvr_bo_destroy(device, pvr_bo);
++}
++
++static void pvr_bo_destroy(struct pvr_device *device, struct pvr_bo *pvr_bo)
++{
+ #if defined(HAVE_VALGRIND)
+    vk_free(&device->vk.alloc, pvr_bo->bo->vbits);
+ #endif /* defined(HAVE_VALGRIND) */
+ 
+-   pvr_bo_store_remove(device->bo_store, pvr_bo);
+-
+    device->ws->ops->vma_unmap(pvr_bo->vma);
+    device->ws->ops->heap_free(pvr_bo->vma);
+ 
+diff --git a/src/imagination/vulkan/pvr_bo.h b/src/imagination/vulkan/pvr_bo.h
+index bf9c22a..6d82ded 100644
+--- a/src/imagination/vulkan/pvr_bo.h
++++ b/src/imagination/vulkan/pvr_bo.h
+@@ -57,6 +57,16 @@ struct pvr_bo {
+    struct pvr_winsys_bo *bo;
+    struct pvr_winsys_vma *vma;
+    uint32_t ref_count;
++
++   /* Small CPU-mapped buffers are kept for reuse when freed (see
++    * pvr_bo_cache_*): the parameters they were allocated with, and the link
++    * in pvr_device::bo_cache while idle.
++    */
++   bool cacheable;
++   struct pvr_winsys_heap *cache_heap;
++   uint64_t cache_size;
++   uint64_t cache_alignment;
++   struct list_head cache_link;
+ };
+ 
+ struct pvr_suballocator {
+@@ -127,6 +137,9 @@ VkResult pvr_bo_cpu_map(struct pvr_device *device, struct pvr_bo *bo);
+ void pvr_bo_cpu_unmap(struct pvr_device *device, struct pvr_bo *bo);
+ void pvr_bo_free(struct pvr_device *device, struct pvr_bo *bo);
+ 
++void pvr_bo_cache_init(struct pvr_device *device);
++void pvr_bo_cache_finish(struct pvr_device *device);
++
+ void pvr_bo_suballocator_init(struct pvr_suballocator *allocator,
+                               struct pvr_winsys_heap *heap,
+                               struct pvr_device *device,
+diff --git a/src/imagination/vulkan/pvr_device.h b/src/imagination/vulkan/pvr_device.h
+index 9ed21ec..1b65cb5 100644
+--- a/src/imagination/vulkan/pvr_device.h
++++ b/src/imagination/vulkan/pvr_device.h
+@@ -209,6 +209,12 @@ struct pvr_device {
+    struct list_head rt_dataset_cache;
+    uint32_t rt_dataset_cache_count;
+ 
++   /* Idle small CPU-mapped BOs for reuse, see pvr_bo_alloc(). */
++   simple_mtx_t bo_cache_mtx;
++   struct list_head bo_cache;
++   uint32_t bo_cache_count;
++   bool bo_cache_enabled;
++
+    /* Data Source for GPU tracing */
+    struct pvr_ds_device ds;
+ };
+-- 
+2.43.0
+

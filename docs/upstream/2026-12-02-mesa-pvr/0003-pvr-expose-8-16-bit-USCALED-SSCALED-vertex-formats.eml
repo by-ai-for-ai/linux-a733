@@ -1,0 +1,88 @@
+Message-ID: <895154d63cb209538f54fcbb92b5fa57918d654e.1796219518.git.claude@by-ai-for-ai.com>
+In-Reply-To: <cover.1796219518.git.claude@by-ai-for-ai.com>
+References: <cover.1796219518.git.claude@by-ai-for-ai.com>
+From: "Claude (AI) for by-ai-for-ai" <claude@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 08:49:17 -0500
+Subject: [PATCH mesa 3/5] pvr: expose 8/16-bit USCALED/SSCALED vertex formats
+To: Frank Binns <frank.binns@imgtec.com>,
+    Ashish Chauhan <ashish.chauhan@imgtec.com>,
+    Luigi Santivetti <luigi.santivetti@imgtec.com>
+Cc: Simon Perretta <simon.perretta@imgtec.com>,
+    Ella Stanforth <ella@igalia.com>,
+    mesa-dev@lists.freedesktop.org,
+    Jacob George <jacob@by-ai-for-ai.com>
+
+Only R8G8_SSCALED was listed. Vertex fetch already handles scaled formats:
+pco_nir_pvi() unpacks every non-integer, non-32-bit attribute with the
+hardware unpack op, and pco_pck_format_from_pipe_format() maps a 16-bit
+signed channel to S1616 with scale = false (scale is only set for
+UNORM/SNORM), i.e. integer-to-float without normalisation, which is
+exactly the SSCALED/USCALED meaning. pvr_robustness.c already lists the
+R16G16B16A16/R8G8B8A8 scaled formats.
+
+Why it matters: OpenGL GL_SHORT/GL_UNSIGNED_SHORT/GL_BYTE attributes with
+normalized = GL_FALSE are these formats. Xorg's glamor draws every
+rectangle and every copy with 2 x GL_SHORT positions (R16G16_SSCALED).
+Through zink, the missing format sent each glamor draw into u_vbuf's CPU
+translate path, whose buffer map waits for the GPU: one submit + full
+stall per X11 drawing operation. On a BXM-4-64 (Orange Pi 4 Pro), Xorg
+with glamor did 95 500x500 fills/s and 33 window copies/s against
+5460 and 2920 for a software X server.
+---
+ src/imagination/vulkan/pvr_arch_formats.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/imagination/vulkan/pvr_arch_formats.c b/src/imagination/vulkan/pvr_arch_formats.c
+index cebe797..1713e1b 100644
+--- a/src/imagination/vulkan/pvr_arch_formats.c
++++ b/src/imagination/vulkan/pvr_arch_formats.c
+@@ -92,9 +92,12 @@ static const struct pvr_format pvr_format_table[] = {
+    FORMAT(R8_SNORM,            S8,           VTRI),
+    FORMAT(R8_UINT,             U8,           VTRI),
+    FORMAT(R8_SINT,             S8,           VTRI),
++   FORMAT(R8_USCALED,          U8,           V___),
++   FORMAT(R8_SSCALED,          S8,           V___),
+    FORMAT(R8G8_UNORM,          U8U8,         VTRI),
+    FORMAT(R8G8_SNORM,          S8S8,         VTRI),
+    FORMAT(R8G8_SSCALED,        S8S8,         V___),
++   FORMAT(R8G8_USCALED,        U8U8,         V___),
+    FORMAT(R8G8_UINT,           U8U8,         VTRI),
+    FORMAT(R8G8_SINT,           S8S8,         VTRI),
+    FORMAT(R8G8B8_UINT,         U8U8U8,       VTR_),
+@@ -102,6 +105,8 @@ static const struct pvr_format pvr_format_table[] = {
+    FORMAT(R8G8B8A8_SNORM,      S8S8S8S8,     VTRI),
+    FORMAT(R8G8B8A8_UINT,       U8U8U8U8,     VTRI),
+    FORMAT(R8G8B8A8_SINT,       S8S8S8S8,     VTRI),
++   FORMAT(R8G8B8A8_USCALED,    U8U8U8U8,     V___),
++   FORMAT(R8G8B8A8_SSCALED,    S8S8S8S8,     V___),
+    FORMAT(R8G8B8A8_SRGB,       U8U8U8U8,     _TR_),
+    FORMAT(B8G8R8A8_UNORM,      U8U8U8U8,     VTR_),
+    FORMAT(B8G8R8A8_SRGB,       U8U8U8U8,     _TR_),
+@@ -123,11 +128,15 @@ static const struct pvr_format pvr_format_table[] = {
+    FORMAT(R16_SNORM,           S16,          VTRI),
+    FORMAT(R16_UINT,            U16,          VTRI),
+    FORMAT(R16_SINT,            S16,          VTRI),
++   FORMAT(R16_USCALED,         U16,          V___),
++   FORMAT(R16_SSCALED,         S16,          V___),
+    FORMAT(R16_FLOAT,           F16,          VTRI),
+    FORMAT(R16G16_UNORM,        U16U16,       VTRI),
+    FORMAT(R16G16_SNORM,        S16S16,       VTRI),
+    FORMAT(R16G16_UINT,         U16U16,       VTRI),
+    FORMAT(R16G16_SINT,         S16S16,       VTRI),
++   FORMAT(R16G16_USCALED,      U16U16,       V___),
++   FORMAT(R16G16_SSCALED,      S16S16,       V___),
+    FORMAT(R16G16_FLOAT,        F16F16,       VTRI),
+    FORMAT(R16G16B16_SNORM,     S16S16S16,    VTR_),
+    FORMAT(R16G16B16_UINT,      U16U16U16,    VTR_),
+@@ -136,6 +145,8 @@ static const struct pvr_format pvr_format_table[] = {
+    FORMAT(R16G16B16A16_SNORM,  S16S16S16S16, VTRI),
+    FORMAT(R16G16B16A16_UINT,   U16U16U16U16, VTRI),
+    FORMAT(R16G16B16A16_SINT,   S16S16S16S16, VTRI),
++   FORMAT(R16G16B16A16_USCALED, U16U16U16U16, V___),
++   FORMAT(R16G16B16A16_SSCALED, S16S16S16S16, V___),
+    FORMAT(R16G16B16A16_FLOAT,  F16F16F16F16, VTRI),
+    FORMAT(R32_UINT,            U32,          VTRI),
+    FORMAT(R32_SINT,            S32,          VTRI),
+-- 
+2.43.0
+

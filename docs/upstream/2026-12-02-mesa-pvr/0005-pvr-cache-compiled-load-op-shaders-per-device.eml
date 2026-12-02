@@ -1,0 +1,290 @@
+Message-ID: <3978c342b8e6ebcc394787da1f680d20e8d2abf4.1796219518.git.claude@by-ai-for-ai.com>
+In-Reply-To: <cover.1796219518.git.claude@by-ai-for-ai.com>
+References: <cover.1796219518.git.claude@by-ai-for-ai.com>
+From: "Claude (AI) for by-ai-for-ai" <claude@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 08:49:31 -0500
+Subject: [PATCH mesa 5/5] pvr: cache compiled load-op shaders per device
+To: Frank Binns <frank.binns@imgtec.com>,
+    Ashish Chauhan <ashish.chauhan@imgtec.com>,
+    Luigi Santivetti <luigi.santivetti@imgtec.com>
+Cc: Simon Perretta <simon.perretta@imgtec.com>,
+    Ella Stanforth <ella@igalia.com>,
+    mesa-dev@lists.freedesktop.org,
+    Jacob George <jacob@by-ai-for-ai.com>
+
+Dynamic rendering sets up a new load op for every vkCmdBeginRendering that
+clears or loads an attachment, and pvr_arch_load_op_shader_generate() ran
+pvr_uscgen_loadop() each time: building, lowering and encoding a tile-init
+shader through the whole NIR/PCO pipeline. Through zink that is every render
+pass of every frame (sampled stacks of Xwayland/glamor on a BXM-4-64 show the
+compiler inside CmdBeginRendering).
+
+The generated shader depends only on the clear/load/MSAA/3D masks, the depth
+clear register, the destination formats and the MRT resource assignment of
+the affected render targets. Keep up to 64 compiled shaders per device keyed
+on exactly those, and on a hit restore the three load_op fields the generator
+sets (num_tile_buffers, const_shareds_count, shareds_count). The USC/PDS
+uploads stay per load op, so lifetimes are unchanged; only the pco_shader is
+shared, and it is only read after compilation.
+---
+ src/imagination/vulkan/pvr_arch_device.c |   2 +
+ src/imagination/vulkan/pvr_arch_mrt.c    | 160 ++++++++++++++++++++++-
+ src/imagination/vulkan/pvr_device.h      |   7 +
+ src/imagination/vulkan/pvr_mrt.h         |   3 +
+ 4 files changed, 169 insertions(+), 3 deletions(-)
+
+diff --git a/src/imagination/vulkan/pvr_arch_device.c b/src/imagination/vulkan/pvr_arch_device.c
+index 352c870..b0a95e2 100644
+--- a/src/imagination/vulkan/pvr_arch_device.c
++++ b/src/imagination/vulkan/pvr_arch_device.c
+@@ -33,6 +33,7 @@
+ #include "pvr_instance.h"
+ #include "pvr_job_render.h"
+ #include "pvr_macros.h"
++#include "pvr_mrt.h"
+ #include "pvr_physical_device.h"
+ #include "pvr_query.h"
+ #include "pvr_queue.h"
+@@ -946,6 +947,7 @@ void PVR_PER_ARCH(destroy_device)(struct pvr_device *device,
+     * the global free list they use is destroyed.
+     */
+    pvr_rt_dataset_cache_finish(device);
++   pvr_arch_load_op_cache_finish(device);
+ 
+    pvr_device_dummy_rt_finish(device);
+    pvr_arch_border_color_table_finish(device);
+diff --git a/src/imagination/vulkan/pvr_arch_mrt.c b/src/imagination/vulkan/pvr_arch_mrt.c
+index ec7c2e1..37dcaf7 100644
+--- a/src/imagination/vulkan/pvr_arch_mrt.c
++++ b/src/imagination/vulkan/pvr_arch_mrt.c
+@@ -4,6 +4,9 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <stdlib.h>
++#include <string.h>
++
+ #include "pvr_iface.h"
+ #include "pvr_mrt.h"
+ 
+@@ -580,6 +583,152 @@ static VkResult pvr_pds_fragment_program_create_and_upload(
+    return VK_SUCCESS;
+ }
+ 
++/* Load-op shaders depend only on the fields below, but dynamic rendering
++ * (zink) sets up a new load op, and so compiled a new shader through the
++ * whole NIR/PCO pipeline, for every vkCmdBeginRendering that loads or clears.
++ * Keep the compiled shaders per device instead.
++ */
++#define PVR_LOAD_OP_CACHE_MAX 64
++
++struct pvr_load_op_cache_key {
++   uint16_t rt_clear_mask;
++   uint16_t rt_load_mask;
++   uint16_t rt_2d_view_3d_mask;
++   uint16_t unresolved_msaa_mask;
++   int32_t depth_clear_to_reg;
++   uint32_t format[PVR_LOAD_OP_CLEARS_LOADS_MAX_RTS];
++   struct {
++      uint32_t type;
++      uint32_t a;
++      uint32_t b;
++      uint32_t intermediate_size;
++   } res[PVR_LOAD_OP_CLEARS_LOADS_MAX_RTS];
++};
++
++struct pvr_load_op_cache_entry {
++   struct pvr_load_op_cache_key key;
++   pco_shader *shader;
++   uint32_t num_tile_buffers;
++   uint32_t const_shareds_count;
++   uint32_t shareds_count;
++};
++
++static bool pvr_load_op_cache_key_init(const struct pvr_load_op *load_op,
++                                       struct pvr_load_op_cache_key *key)
++{
++   const struct usc_mrt_setup *mrt_setup =
++      load_op->clears_loads_state.mrt_setup;
++   uint32_t res_mask = load_op->clears_loads_state.rt_clear_mask |
++                       load_op->clears_loads_state.rt_load_mask;
++
++   memset(key, 0, sizeof(*key));
++   key->rt_clear_mask = load_op->clears_loads_state.rt_clear_mask;
++   key->rt_load_mask = load_op->clears_loads_state.rt_load_mask;
++   key->rt_2d_view_3d_mask = load_op->clears_loads_state.rt_2d_view_3d_mask;
++   key->unresolved_msaa_mask = load_op->clears_loads_state.unresolved_msaa_mask;
++   key->depth_clear_to_reg = load_op->clears_loads_state.depth_clear_to_reg;
++
++   u_foreach_bit (rt_idx, res_mask)
++      key->format[rt_idx] = load_op->clears_loads_state.dest_vk_format[rt_idx];
++
++   if (key->depth_clear_to_reg != PVR_NO_DEPTH_CLEAR_TO_REG) {
++      if (key->depth_clear_to_reg < 0 ||
++          key->depth_clear_to_reg >= PVR_LOAD_OP_CLEARS_LOADS_MAX_RTS)
++         return false;
++      res_mask |= BITFIELD_BIT(key->depth_clear_to_reg);
++   }
++
++   u_foreach_bit (rt_idx, res_mask) {
++      const struct usc_mrt_resource *res;
++
++      if (!mrt_setup || rt_idx >= mrt_setup->num_render_targets)
++         return false;
++
++      res = &mrt_setup->mrt_resources[rt_idx];
++      key->res[rt_idx].type = res->type;
++      key->res[rt_idx].intermediate_size = res->intermediate_size;
++      if (res->type == USC_MRT_RESOURCE_TYPE_OUTPUT_REG) {
++         key->res[rt_idx].a = res->reg.output_reg;
++         key->res[rt_idx].b = res->reg.offset;
++      } else {
++         key->res[rt_idx].a = res->mem.tile_buffer;
++         key->res[rt_idx].b = res->mem.offset_dw;
++      }
++   }
++
++   return true;
++}
++
++void PVR_PER_ARCH(load_op_cache_finish)(struct pvr_device *device)
++{
++   for (uint32_t i = 0; i < device->load_op_cache_count; i++)
++      ralloc_free(device->load_op_cache[i].shader);
++
++   free(device->load_op_cache);
++   device->load_op_cache = NULL;
++   device->load_op_cache_count = 0;
++}
++
++/* Returns a shader owned by the cache (keep == true) or a new one the caller
++ * must free (keep == false).
++ */
++static pco_shader *pvr_load_op_shader_get(struct pvr_device *device,
++                                          struct pvr_load_op *load_op,
++                                          bool *keep)
++{
++   struct pvr_load_op_cache_key key;
++   pco_shader *shader;
++
++   *keep = false;
++
++   if (!pvr_load_op_cache_key_init(load_op, &key))
++      return pvr_uscgen_loadop(device->pdevice->pco_ctx, load_op);
++
++   simple_mtx_lock(&device->load_op_cache_mtx);
++   for (uint32_t i = 0; i < device->load_op_cache_count; i++) {
++      struct pvr_load_op_cache_entry *entry = &device->load_op_cache[i];
++
++      if (memcmp(&entry->key, &key, sizeof(key)))
++         continue;
++
++      if (entry->num_tile_buffers)
++         load_op->num_tile_buffers = entry->num_tile_buffers;
++      load_op->const_shareds_count = entry->const_shareds_count;
++      load_op->shareds_count = entry->shareds_count;
++      shader = entry->shader;
++      simple_mtx_unlock(&device->load_op_cache_mtx);
++
++      *keep = true;
++      return shader;
++   }
++   simple_mtx_unlock(&device->load_op_cache_mtx);
++
++   shader = pvr_uscgen_loadop(device->pdevice->pco_ctx, load_op);
++   if (!shader)
++      return NULL;
++
++   simple_mtx_lock(&device->load_op_cache_mtx);
++   if (!device->load_op_cache)
++      device->load_op_cache =
++         calloc(PVR_LOAD_OP_CACHE_MAX, sizeof(*device->load_op_cache));
++
++   if (device->load_op_cache &&
++       device->load_op_cache_count < PVR_LOAD_OP_CACHE_MAX) {
++      device->load_op_cache[device->load_op_cache_count++] =
++         (struct pvr_load_op_cache_entry){
++            .key = key,
++            .shader = shader,
++            .num_tile_buffers = load_op->num_tile_buffers,
++            .const_shareds_count = load_op->const_shareds_count,
++            .shareds_count = load_op->shareds_count,
++         };
++      *keep = true;
++   }
++   simple_mtx_unlock(&device->load_op_cache_mtx);
++
++   return shader;
++}
++
+ VkResult
+ pvr_arch_load_op_shader_generate(struct pvr_device *device,
+                                  const VkAllocationCallbacks *allocator,
+@@ -587,8 +736,11 @@ pvr_arch_load_op_shader_generate(struct pvr_device *device,
+ {
+    const struct pvr_device_info *dev_info = &device->pdevice->dev_info;
+    const uint32_t cache_line_size = pvr_get_slc_cache_line_size(dev_info);
++   bool keep;
+ 
+-   pco_shader *loadop = pvr_uscgen_loadop(device->pdevice->pco_ctx, load_op);
++   pco_shader *loadop = pvr_load_op_shader_get(device, load_op, &keep);
++   if (!loadop)
++      return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+ 
+    VkResult result = pvr_gpu_upload_usc(device,
+                                         pco_shader_binary_data(loadop),
+@@ -597,7 +749,8 @@ pvr_arch_load_op_shader_generate(struct pvr_device *device,
+                                         &load_op->usc_frag_prog_bo);
+ 
+    if (result != VK_SUCCESS) {
+-      ralloc_free(loadop);
++      if (!keep)
++         ralloc_free(loadop);
+       return result;
+    }
+ 
+@@ -613,7 +766,8 @@ pvr_arch_load_op_shader_generate(struct pvr_device *device,
+                                                  msaa);
+ 
+    load_op->temps_count = pco_shader_data(loadop)->common.temps;
+-   ralloc_free(loadop);
++   if (!keep)
++      ralloc_free(loadop);
+ 
+    if (result != VK_SUCCESS)
+       goto err_free_usc_frag_prog_bo;
+diff --git a/src/imagination/vulkan/pvr_device.h b/src/imagination/vulkan/pvr_device.h
+index 1b65cb5..06f4b8d 100644
+--- a/src/imagination/vulkan/pvr_device.h
++++ b/src/imagination/vulkan/pvr_device.h
+@@ -209,6 +209,13 @@ struct pvr_device {
+    struct list_head rt_dataset_cache;
+    uint32_t rt_dataset_cache_count;
+ 
++   /* Compiled load-op (tile init) shaders, see pvr_arch_mrt.c. Zero-initialised
++    * with the device; the table is allocated on first use.
++    */
++   simple_mtx_t load_op_cache_mtx;
++   struct pvr_load_op_cache_entry *load_op_cache;
++   uint32_t load_op_cache_count;
++
+    /* Idle small CPU-mapped BOs for reuse, see pvr_bo_alloc(). */
+    simple_mtx_t bo_cache_mtx;
+    struct list_head bo_cache;
+diff --git a/src/imagination/vulkan/pvr_mrt.h b/src/imagination/vulkan/pvr_mrt.h
+index dee8bc8..cc13d15 100644
+--- a/src/imagination/vulkan/pvr_mrt.h
++++ b/src/imagination/vulkan/pvr_mrt.h
+@@ -182,6 +182,9 @@ VkResult PVR_PER_ARCH(mrt_setup_partial_init)(
+ 
+ #   define pvr_arch_mrt_setup_partial_init PVR_PER_ARCH(mrt_setup_partial_init)
+ 
++void PVR_PER_ARCH(load_op_cache_finish)(struct pvr_device *device);
++#   define pvr_arch_load_op_cache_finish PVR_PER_ARCH(load_op_cache_finish)
++
+ VkResult PVR_PER_ARCH(init_usc_mrt_setup)(
+    struct pvr_device *device,
+    uint32_t attachment_count,
+-- 
+2.43.0
+
