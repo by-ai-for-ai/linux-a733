@@ -20,10 +20,17 @@ stays installed as a second GRUB entry, so you can always go back.
        install -m 644 work/out/arch/arm64/boot/dts/allwinner/sun60i-a733-orangepi-4-pro.dtb /boot/efi/opi4pro-618.dtb
        cp -a work/modules/lib/modules/6.18.65-a733 /usr/lib/modules/
 
-3. GPU firmware: download `rogue_36.56.104.183_v1.fw` from Imagination's
+3. GPU firmware `rogue_36.56.104.183_v1.fw`, from Imagination's
    [linux-firmware `powervr` branch](https://gitlab.freedesktop.org/imagination/linux-firmware/-/tree/powervr/powervr)
-   and install it as `/usr/lib/firmware/powervr/rogue_36.56.104.183_v1.fw`. Without it the GPU driver does not bind;
-   the desktop then falls back to software rendering.
+   (redistributable under its `LICENSE.powervr`). The plain download link shows a bot check to scripts; the API URL
+   works:
+
+       mkdir -p /usr/lib/firmware/powervr
+       curl -fL -o /usr/lib/firmware/powervr/rogue_36.56.104.183_v1.fw \
+         "https://gitlab.freedesktop.org/api/v4/projects/imagination%2Flinux-firmware/repository/files/powervr%2Frogue_36.56.104.183_v1.fw/raw?ref=powervr"
+       echo "1db1c399c17401d1f79d46c880db81c724d748c784d4639433b076aba2f9c0d2  /usr/lib/firmware/powervr/rogue_36.56.104.183_v1.fw" | sha256sum -c
+
+   Without it the GPU driver does not bind and the desktop falls back to software rendering.
 
 4. Mesa with the GPU fixes (Ubuntu 26.04's own Mesa 26.0 predates this GPU). From a release:
 
