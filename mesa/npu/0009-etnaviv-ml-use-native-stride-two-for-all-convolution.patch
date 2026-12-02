@@ -1,0 +1,113 @@
+From 4285fc7cc7f01e5ca0b7639a9d6194be178f5aa0 Mon Sep 17 00:00:00 2001
+From: Jacob George <jacob@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 16:37:41 -0500
+Subject: [PATCH 09/14] etnaviv/ml: use native stride two for all convolutions
+ where supported
+
+Cores with NN_SUPPORT_CONV1x1_AND_NATIVE_CONV_STRIDE2, such as the
+VIP9000 NanoDI+ in the Allwinner A733, can run regular (non-depthwise)
+stride-two convolutions natively, the same way as the depthwise case
+handled with NN_NATIVE_STRIDE_TWO. The vendor stack does this for the
+3x3 stride-two stem of its sample network.
+
+This matters most on cores without a TP engine, where the reshuffle
+used to lower stride two cannot run on the NPU. Take the native path
+for these convolutions and skip the reshuffle.
+
+Verified against the CPU on all five stride-two layers of MobileNetV1
+(including the 3-channel stem), which now match exactly.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/etnaviv/common/etna_core_info.h         |  1 +
+ src/etnaviv/hwdb/etna_hwdb.c                |  1 +
+ src/gallium/drivers/etnaviv/etnaviv_ml.c    |  6 ++++++
+ src/gallium/drivers/etnaviv/etnaviv_ml_nn.c | 17 ++++++++++++++---
+ 4 files changed, 22 insertions(+), 3 deletions(-)
+
+diff --git a/src/etnaviv/common/etna_core_info.h b/src/etnaviv/common/etna_core_info.h
+index 2579b4d..00802db 100644
+--- a/src/etnaviv/common/etna_core_info.h
++++ b/src/etnaviv/common/etna_core_info.h
+@@ -74,6 +74,7 @@ enum ENUM_PACKED etna_feature {
+    ETNA_FEATURE_NN_FLOAT_POST_MULT,
+    ETNA_FEATURE_NN_NATIVE_STRIDE_TWO,
+    ETNA_FEATURE_NN_CMD_SUPPORT_SLICE,
++   ETNA_FEATURE_NN_CONV_NATIVE_STRIDE_TWO,
+    ETNA_FEATURE_YUV420_TILER,
+    ETNA_FEATURE_MSAA_FRAGMENT_OPERATION,
+    ETNA_FEATURE_S8,
+diff --git a/src/etnaviv/hwdb/etna_hwdb.c b/src/etnaviv/hwdb/etna_hwdb.c
+index 0ea6ecc..9fd166d 100644
+--- a/src/etnaviv/hwdb/etna_hwdb.c
++++ b/src/etnaviv/hwdb/etna_hwdb.c
+@@ -117,6 +117,7 @@ etna_query_feature_db(struct etna_core_info *info)
+    ETNA_FEATURE(NN_FLOAT_POST_MULT, NN_FLOAT_POST_MULT);
+    ETNA_FEATURE(NN_NATIVE_STRIDE_TWO, NN_NATIVE_STRIDE_TWO);
+    ETNA_FEATURE(NN_CMD_SUPPORT_SLICE, NN_CMD_SUPPORT_SLICE);
++   ETNA_FEATURE(NN_SUPPORT_CONV1x1_AND_NATIVE_CONV_STRIDE2, NN_CONV_NATIVE_STRIDE_TWO);
+ 
+    ETNA_FEATURE(MSAA_FRAGMENT_OPERATION, MSAA_FRAGMENT_OPERATION);
+    ETNA_FEATURE(REG_RSS8, S8);
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml.c b/src/gallium/drivers/etnaviv/etnaviv_ml.c
+index 1f8a9f0..6f91cf1 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml.c
+@@ -146,6 +146,12 @@ needs_reshuffle(struct etna_ml_subgraph *subgraph, const struct pipe_ml_operatio
+    if (!has_stride)
+       return false;
+ 
++   /* Cores with native stride two for all convolutions need no reshuffle. */
++   if (poperation->conv.stride_x == 2 && poperation->conv.stride_y == 2 &&
++       etna_core_has_feature(etna_gpu_get_core_info(subgraph->screen->npu),
++                             ETNA_FEATURE_NN_CONV_NATIVE_STRIDE_TWO))
++      return false;
++
+    if (nn_core_version < 8)
+       return !(poperation->conv.depthwise && (input_width > 5 || input_width < 3)) && !pointwise;
+    else {
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+index 462c9c1..692709d 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+@@ -512,6 +512,12 @@ calc_pooling_first_pixel(struct etna_ml_subgraph *subgraph,
+    if (poperation->conv.depthwise)
+       return true;
+ 
++   /* Regular convolutions can use the native stride-two mode as well. */
++   if (poperation->conv.stride_x == 2 &&
++       etna_core_has_feature(etna_gpu_get_core_info(subgraph->screen->npu),
++                             ETNA_FEATURE_NN_CONV_NATIVE_STRIDE_TWO))
++      return true;
++
+    if (nn_core_version < 8) {
+       if (poperation->conv.pointwise)
+          return true;
+@@ -1134,8 +1140,13 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+       }
+    }
+ 
+-   if (operation->depthwise && operation->pooling_first_pixel &&
+-       operation->stride == 2 && operation->padding_same) {
++   bool native_stride_two =
++      operation->pooling_first_pixel && operation->stride == 2 &&
++      (operation->depthwise ||
++       etna_core_has_feature(etna_gpu_get_core_info(screen->npu),
++                             ETNA_FEATURE_NN_CONV_NATIVE_STRIDE_TWO));
++
++   if (native_stride_two && operation->padding_same) {
+       /* Find how much input the filters cover, including padding. */
+       int total_x = (output_width - 1) * operation->stride + weight_width;
+       int total_y = (output_height - 1) * operation->stride + weight_height;
+@@ -1191,7 +1202,7 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+ 
+    if (operation->pooling_first_pixel) {
+       if (etna_core_has_feature(npu_info, ETNA_FEATURE_NN_NATIVE_STRIDE_TWO) &&
+-          operation->depthwise) {
++          native_stride_two) {
+          /* V8 depthwise uses native stride 2. The legacy first-pixel
+           * pooling encoding hangs on VIP9000 (T527).
+           * Keep the pre-stride dimensions below and the final strides.
+-- 
+2.43.0
+

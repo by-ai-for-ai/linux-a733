@@ -1,0 +1,44 @@
+From 736539fdc049a5f4dd3500ca7afac8ea72c366e6 Mon Sep 17 00:00:00 2001
+From: Jacob George <jacob@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 17:10:47 -0500
+Subject: [PATCH 14/14] etnaviv/ml: let TensorFlow Lite run reshapes
+
+In SSD MobileNet v2 and SSDLite MobileDet the box and class heads end in
+reshapes whose outputs feed CPU quantize and concatenation ops. With the
+reshapes delegated, the detections are wrong, although every individual
+layer matches the CPU and the whole model matches when the interpreter
+is created with experimental_preserve_all_tensors (which disables
+in-place tensor sharing). The likely cause is TensorFlow Lite sharing
+the reshape output buffer with its input, which is internal to the
+delegated partition.
+
+TensorFlow Lite runs reshapes in place, without a copy, so do not claim
+them. With this change both detectors give the same detections as the
+CPU on the grace_hopper test image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gallium/drivers/etnaviv/etnaviv_ml.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml.c b/src/gallium/drivers/etnaviv/etnaviv_ml.c
+index 308c690..5762bb6 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml.c
+@@ -798,7 +798,12 @@ etna_ml_operation_supported(struct pipe_ml_device *pdevice,
+          break;
+       }
+       case PIPE_ML_OPERATION_TYPE_RESHAPE:
+-         supported = true;
++         /* TensorFlow Lite runs reshapes in place without copying. Delegating
++          * them only adds partition outputs, and a delegated reshape whose
++          * output is consumed on the CPU gives wrong data (the SSD MobileNet v2
++          * and SSDLite MobileDet heads; correct with preserve_all_tensors).
++          */
++         supported = false;
+          break;
+       case PIPE_ML_OPERATION_TYPE_RELU:
+       case PIPE_ML_OPERATION_TYPE_ABSOLUTE:
+-- 
+2.43.0
+

@@ -1,0 +1,44 @@
+From 07d535f399526cda3636d220e8ec9e83964df527 Mon Sep 17 00:00:00 2001
+From: Phong LE <ple@baylibre.com>
+Date: Tue, 1 Dec 2026 15:26:17 +0100
+Subject: [PATCH 01/14] etnaviv/ml: enable SRAM cache on V8 cores
+
+Enable kernel and image caching on V8 cores when the coefficients and
+input tile fit in on-chip SRAM (SRAM_CACHE_MODE_FULL_CACHE), and allow
+image caching with a single superblock.
+
+Keep it disabled on legacy V7 partial-cache (SRAM_CACHE_MODE_PARTIAL_CACHE)
+as it hangs or produces wrong outputs on V8.
+
+Signed-off-by: Phong LE <ple@baylibre.com>
+---
+ src/gallium/drivers/etnaviv/etnaviv_ml_nn.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+index f9b4d68..037e171 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+@@ -1173,7 +1173,7 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+    map->kernels_per_core = DIV_ROUND_UP(DIV_ROUND_UP(output_channels, nn_core_count), superblocks);
+ 
+    unsigned image_cache_size;
+-   if (superblocks == 1) {
++   if (superblocks == 1 && nn_core_version != 8) {
+       /* No point in caching the input image if there is only one iteration */
+       image_cache_size = 0;
+    } else {
+@@ -1245,8 +1245,8 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+       }
+    }
+ 
+-   /* Caching is not supported yet on V8 */
+-   if (nn_core_version == 8) {
++   /* Partial caching is not supported yet on V8 */
++   if (nn_core_version == 8 && map->kernel_caching_mode == SRAM_CACHE_MODE_PARTIAL_CACHE) {
+       map->kernel_caching_mode = SRAM_CACHE_MODE_NO_CACHE;
+       map->image_caching_mode = SRAM_CACHE_MODE_NO_CACHE;
+    }
+-- 
+2.43.0
+

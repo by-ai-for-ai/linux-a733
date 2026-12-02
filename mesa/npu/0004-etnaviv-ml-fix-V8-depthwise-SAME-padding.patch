@@ -1,0 +1,100 @@
+From ff86e0b7219cbad0a4b9d65d1ab7c10eae73d119 Mon Sep 17 00:00:00 2001
+From: Phong LE <ple@baylibre.com>
+Date: Thu, 19 Nov 2026 09:59:16 +0100
+Subject: [PATCH 04/14] etnaviv/ml: fix V8 depthwise SAME padding
+
+Calculate padding separately for width and height using the input
+and output dimensions. This fixes the one-pixel shift seen with
+odd-sized inputs and stride-two depthwise convolutions.
+
+Signed-off-by: Phong LE <ple@baylibre.com>
+---
+ src/gallium/drivers/etnaviv/etnaviv_ml_nn.c | 48 +++++++++++++++++----
+ 1 file changed, 40 insertions(+), 8 deletions(-)
+
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+index 9e6e20b..ef715aa 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+@@ -135,8 +135,11 @@ struct etna_nn_params {
+    FIELD(per_channel_post_mul, 1)
+    FIELD(unused7_0, 1)
+    FIELD(unused7_1, 1)
+-   FIELD(unused7_2, 1)
+-   FIELD(unused7_3, 2)
++   /* V8: set to 1 for a negative input offset on the corresponding axis.
++    * Other values of the two-bit Y field have not been established.
++    */
++   FIELD(in_image_x_padding_mode, 1)
++   FIELD(in_image_y_padding_mode, 2)
+ 
+    /* 19 */
+    FIELD(out_image_circular_buf_end_addr_plus_1, 26) /* >> 6 */
+@@ -1061,8 +1064,8 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+    map->unused6 = 0x0;
+    map->unused7_0 = 0x0;
+    map->unused7_1 = 0x0;
+-   map->unused7_2 = 0x0;
+-   map->unused7_3 = 0x0;
++   map->in_image_x_padding_mode = 0x0;
++   map->in_image_y_padding_mode = 0x0;
+    map->unused8 = 0x0;
+    map->reserved_word20_bits_26_29 = 0x0;
+    map->depthwise_stride_2 = 0x0;
+@@ -1108,8 +1111,8 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+ 
+          map->in_image_x_offset_bit_3 = 0x1;
+          map->in_image_y_offset_bit_3 = 0x1;
+-         map->unused7_2 = nn_core_version == 8;
+-         map->unused7_3 = nn_core_version == 8;
++         map->in_image_x_padding_mode = nn_core_version == 8;
++         map->in_image_y_padding_mode = nn_core_version == 8;
+ 
+       } else if (operation->stride == 2 &&
+                  weight_width > 2 && weight_width <= input_width &&
+@@ -1126,11 +1129,40 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+ 
+          map->in_image_x_offset_bit_3 = 0x1;
+          map->in_image_y_offset_bit_3 = 0x1;
+-         map->unused7_2 = nn_core_version == 8;
+-         map->unused7_3 = nn_core_version == 8;
++         map->in_image_x_padding_mode = nn_core_version == 8;
++         map->in_image_y_padding_mode = nn_core_version == 8;
+       }
+    }
+ 
++   if (nn_core_version == 8 && operation->depthwise &&
++       operation->stride == 2 && operation->padding_same) {
++      /* Find how much input the filters cover, including padding. */
++      int total_x = (output_width - 1) * operation->stride + weight_width;
++      int total_y = (output_height - 1) * operation->stride + weight_height;
++
++      /* Split SAME padding between both sides. If the total is odd,
++       * the extra pixel goes on the right or bottom.
++       */
++      unsigned padding_x = MAX2(0, total_x - (int)input_width) / 2;
++      unsigned padding_y = MAX2(0, total_y - (int)input_height) / 2;
++
++      /* Padding on the left/top moves the first filter before the input.
++       * The offset is signed and four bits wide: -1 = 0xf, -2 = 0xe.
++       */
++      unsigned offset_x = (-padding_x) & 0xf;
++      unsigned offset_y = (-padding_y) & 0xf;
++
++      /* The fourth offset bit is stored in a separate field. */
++      map->in_image_x_offset = offset_x & 0x7;
++      map->in_image_y_offset = offset_y & 0x7;
++      map->in_image_x_offset_bit_3 = offset_x >> 3;
++      map->in_image_y_offset_bit_3 = offset_y >> 3;
++
++      /* Use the V8 padding mode where the input offset is negative. */
++      map->in_image_x_padding_mode = padding_x != 0;
++      map->in_image_y_padding_mode = padding_y != 0;
++   }
++
+    struct pipe_resource *output = etna_ml_get_resource(subgraph, operation->output_tensors[0]);
+    offset = etna_ml_get_offset(subgraph, operation->output_tensors[0]);
+    map->out_image_address = etna_bo_gpu_va(etna_buffer_resource(output)->bo) + offset;
+-- 
+2.43.0
+

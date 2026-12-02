@@ -1,0 +1,63 @@
+From 9785af0bb27dae8b18dcb15e27512039ad4faf96 Mon Sep 17 00:00:00 2001
+From: Phong LE <ple@baylibre.com>
+Date: Tue, 1 Dec 2026 15:26:17 +0100
+Subject: [PATCH 02/14] etnaviv/ml: encode IEEE-754 post shift on cores with
+ NN_FLOAT_POST_MULT
+
+Use NN_FLOAT_POST_MULT in HWDB and encode the raw IEEE-754 exponent in
+post_shift only when the hardware supports float post-multiplication,
+for instance Allwinner T527. Preserve the fixed-point shift encoding on
+V8 cores without NN_FLOAT_POST_MULT, for instance i.MX8MP.
+
+Signed-off-by: Phong LE <ple@baylibre.com>
+---
+ src/etnaviv/common/etna_core_info.h         | 1 +
+ src/etnaviv/hwdb/etna_hwdb.c                | 1 +
+ src/gallium/drivers/etnaviv/etnaviv_ml_nn.c | 5 ++++-
+ 3 files changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/etnaviv/common/etna_core_info.h b/src/etnaviv/common/etna_core_info.h
+index a2e42f2..a295fa7 100644
+--- a/src/etnaviv/common/etna_core_info.h
++++ b/src/etnaviv/common/etna_core_info.h
+@@ -71,6 +71,7 @@ enum ENUM_PACKED etna_feature {
+    ETNA_FEATURE_DEC400,
+    ETNA_FEATURE_VIP_V7,
+    ETNA_FEATURE_NN_XYDP0,
++   ETNA_FEATURE_NN_FLOAT_POST_MULT,
+    ETNA_FEATURE_YUV420_TILER,
+    ETNA_FEATURE_MSAA_FRAGMENT_OPERATION,
+    ETNA_FEATURE_S8,
+diff --git a/src/etnaviv/hwdb/etna_hwdb.c b/src/etnaviv/hwdb/etna_hwdb.c
+index 2dde822..17ae31d 100644
+--- a/src/etnaviv/hwdb/etna_hwdb.c
++++ b/src/etnaviv/hwdb/etna_hwdb.c
+@@ -114,6 +114,7 @@ etna_query_feature_db(struct etna_core_info *info)
+ 
+    ETNA_FEATURE(VIP_V7, VIP_V7);
+    ETNA_FEATURE(NN_XYDP0, NN_XYDP0);
++   ETNA_FEATURE(NN_FLOAT_POST_MULT, NN_FLOAT_POST_MULT);
+ 
+    ETNA_FEATURE(MSAA_FRAGMENT_OPERATION, MSAA_FRAGMENT_OPERATION);
+    ETNA_FEATURE(REG_RSS8, S8);
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+index 037e171..618daf3 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+@@ -1253,9 +1253,12 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+ 
+    float conv_scale = (operation->input_scale * operation->weight_scale) / operation->output_scale;
+    uint32_t scale_bits = fui(conv_scale);
++   const struct etna_core_info *npu_info = etna_gpu_get_core_info(screen->npu);
+    /* Taken from https://github.com/pytorch/QNNPACK/blob/master/src/qnnpack/requantization.h#L130 */
+    unsigned shift = 127 + 31 - 32 - (scale_bits >> 23);
+-   if (nn_core_version == 8)
++   if (etna_core_has_feature(npu_info, ETNA_FEATURE_NN_FLOAT_POST_MULT))
++      shift = (scale_bits >> 23) & 0x7f;
++   else if (nn_core_version == 8)
+       shift += 1;
+    else
+       shift += 16;
+-- 
+2.43.0
+

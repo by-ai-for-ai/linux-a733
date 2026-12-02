@@ -1,0 +1,129 @@
+From 6d32faff1af685928f58fbba5952d3e85b7d9c40 Mon Sep 17 00:00:00 2001
+From: Jacob George <jacob@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 17:15:45 -0500
+Subject: [PATCH] Orange Pi 4 Pro milestone 15: NPU (VIP9000 NanoDI+) on
+ mainline etnaviv
+
+Enable the NPU node (492 MHz at the firmware-set 800 mV) and add
+patches/0109: the etnaviv hwdb entry for model 0x9000 rev 0x9202
+(its feature registers read zero) and SH_EU clock gating off.
+
+Needs edk2-a733 v0.6.5 or later (hands the NPU its SRAM at boot) and
+Mesa Teflon with the A733 series. Tested: MobileNetV1 quant bit-exact
+vs CPU in 10.6 ms; SSD MobileNet v2 / SSDLite MobileDet detections
+match the CPU. The NPU power domain is off while idle (runtime PM);
+GNOME keeps rendering on the PowerVR GPU.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../linux-6.18/sun60i-a733-orangepi-4-pro.dts | 14 ++++
+ patches/0109-drm-etnaviv-a733-npu.patch       | 75 +++++++++++++++++++
+ 2 files changed, 89 insertions(+)
+ create mode 100644 patches/0109-drm-etnaviv-a733-npu.patch
+
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index a520f06c..8db8edee 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -2987,3 +2987,17 @@
+ 	eee-broken-100tx;
+ 	eee-broken-1000t;
+ };
++
++/* ---------------- milestone 15: NPU (VeriSilicon VIP9000 NanoDI+, mainline etnaviv) ----------------
++ * The NPU is a Vivante core (chip 0x9000, rev 0x9202, customer 0x1000003b in Mesa's Allwinner hwdb); the node in
++ * sun60iw2p1.dtsi already describes it for etnaviv (bus/core/mbus/reg clocks, core/axi/ahb resets, PCK600 PD_NPU),
++ * and allwinner-bsp patch 0103 teaches etnaviv the extra clock and resets. Milestone 1 switched it off for bring-up.
++ * npu-supply is dcdc2, firmware-owned at 800 mV (shared with hdmi0); etnaviv has no regulator or OPP code, so the
++ * voltage is never changed. Orange Pi's table runs 492 MHz at 800 mV in every speed bin (852 MHz needs 880 mV in
++ * some bins, 1008 MHz 900-1030 mV); pll-npu came up at 840 MHz, so hold the core at 492 MHz or below.
++ */
++&npu {
++	assigned-clocks = <&ccu CLK_NPU>;
++	assigned-clock-rates = <492000000>;
++	status = "okay";
++};
+diff --git a/patches/0109-drm-etnaviv-a733-npu.patch b/patches/0109-drm-etnaviv-a733-npu.patch
+new file mode 100644
+index 00000000..3ee0ff90
+--- /dev/null
++++ b/patches/0109-drm-etnaviv-a733-npu.patch
+@@ -0,0 +1,75 @@
++From: Jacob George <jacob@by-ai-for-ai.com>
++Subject: [PATCH] drm/etnaviv: add the VIP9000 NanoDI+ NPU of the Allwinner A733
++
++The A733 NPU is a VeriSilicon VIP9000 NanoDI+ (model 0x9000, revision
++0x9202, product 0x5090009, customer 0x1000003b, ECO 0x8000000) with 8 NN
++cores and no TP engine. Its feature registers read back as zero, so it
++needs a hwdb entry.
++
++Feature words 0-5 are computed from the REG_* bits of the vendor feature
++database entry for this core, in database order; the same computation
++reproduces the existing VIPNano-SI+ (0x8000/0x8002) entry exactly, and
++gives identical words for this core. Words 6-11 follow that entry: the
++only bits the driver uses there, BIT_SECURITY and SECURITY_AHB, are set
++in the vendor database for both cores.
++
++Like the VIPNano-SI+, the core needs SH_EU module clock gating disabled.
++
++Tested on an Orange Pi 4 Pro with Mesa Teflon: MobileNetV1 quant runs on
++the NPU with results identical to the CPU.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++diff -ruN a/drivers/gpu/drm/etnaviv/etnaviv_gpu.c b/drivers/gpu/drm/etnaviv/etnaviv_gpu.c
++--- a/drivers/gpu/drm/etnaviv/etnaviv_gpu.c	2026-12-02 16:44:59.056965356 -0500
+++++ b/drivers/gpu/drm/etnaviv/etnaviv_gpu.c	2026-12-02 16:44:59.057511369 -0500
++@@ -704,6 +704,7 @@
++ 	/* Disable SH_EU clock gating on affected core revisions. */
++ 	if (etnaviv_is_model_rev(gpu, 0x8000, 0x7200) ||
++ 	    etnaviv_is_model_rev(gpu, 0x8000, 0x8002) ||
+++	    etnaviv_is_model_rev(gpu, 0x9000, 0x9202) ||
++ 	    etnaviv_is_model_rev(gpu, 0x9200, 0x6304))
++ 		pmc |= VIVS_PM_MODULE_CONTROLS_DISABLE_MODULE_CLOCK_GATING_SH_EU;
++ 
++diff -ruN a/drivers/gpu/drm/etnaviv/etnaviv_hwdb.c b/drivers/gpu/drm/etnaviv/etnaviv_hwdb.c
++--- a/drivers/gpu/drm/etnaviv/etnaviv_hwdb.c	2026-12-02 16:44:59.056397173 -0500
+++++ b/drivers/gpu/drm/etnaviv/etnaviv_hwdb.c	2026-12-02 16:44:59.057473208 -0500
++@@ -260,6 +260,38 @@
++ 		.minor_features10 = 0x108048c0,
++ 		.minor_features11 = 0x00000010,
++ 	},
+++	{
+++		.model = 0x9000,
+++		.revision = 0x9202,
+++		.product_id = 0x5090009,
+++		.customer_id = 0x1000003b,
+++		.eco_id = 0x8000000,
+++		.stream_count = 8,
+++		.register_max = 64,
+++		.thread_count = 256,
+++		.shader_core_count = 1,
+++		.nn_core_count = 8,
+++		.vertex_cache_size = 16,
+++		.vertex_output_buffer_size = 1024,
+++		.pixel_pipes = 1,
+++		.instruction_count = 512,
+++		.num_constants = 320,
+++		.buffer_size = 0,
+++		.varyings_count = 16,
+++		.features = 0xe0287cac,
+++		.minor_features0 = 0xc1799eff,
+++		.minor_features1 = 0xfefbfadb,
+++		.minor_features2 = 0xeb9d6fbf,
+++		.minor_features3 = 0xedfffced,
+++		.minor_features4 = 0xd30dafc7,
+++		.minor_features5 = 0x7b5ac333,
+++		.minor_features6 = 0xfc8ee200,
+++		.minor_features7 = 0x03fffa6f,
+++		.minor_features8 = 0x00fe0ef0,
+++		.minor_features9 = 0x0088003c,
+++		.minor_features10 = 0x108048c0,
+++		.minor_features11 = 0x00000010,
+++	},
++ };
++ 
++ bool etnaviv_fill_identity_from_hwdb(struct etnaviv_gpu *gpu)
+-- 
+2.43.0
+

@@ -2987,3 +2987,17 @@
 	eee-broken-100tx;
 	eee-broken-1000t;
 };
+
+/* ---------------- milestone 15: NPU (VeriSilicon VIP9000 NanoDI+, mainline etnaviv) ----------------
+ * The NPU is a Vivante core (chip 0x9000, rev 0x9202, customer 0x1000003b in Mesa's Allwinner hwdb); the node in
+ * sun60iw2p1.dtsi already describes it for etnaviv (bus/core/mbus/reg clocks, core/axi/ahb resets, PCK600 PD_NPU),
+ * and allwinner-bsp patch 0103 teaches etnaviv the extra clock and resets. Milestone 1 switched it off for bring-up.
+ * npu-supply is dcdc2, firmware-owned at 800 mV (shared with hdmi0); etnaviv has no regulator or OPP code, so the
+ * voltage is never changed. Orange Pi's table runs 492 MHz at 800 mV in every speed bin (852 MHz needs 880 mV in
+ * some bins, 1008 MHz 900-1030 mV); pll-npu came up at 840 MHz, so hold the core at 492 MHz or below.
+ */
+&npu {
+	assigned-clocks = <&ccu CLK_NPU>;
+	assigned-clock-rates = <492000000>;
+	status = "okay";
+};

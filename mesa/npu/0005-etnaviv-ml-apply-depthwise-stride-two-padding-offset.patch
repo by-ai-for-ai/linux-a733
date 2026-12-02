@@ -1,0 +1,65 @@
+From d0e630f9120255f0d0a4bd5d2207227f2f930154 Mon Sep 17 00:00:00 2001
+From: Zmicier Prybysh <zprybysh@baylibre.com>
+Date: Mon, 23 Nov 2026 11:33:46 +0100
+Subject: [PATCH 05/14] etnaviv/ml: apply depthwise stride-two padding offset
+ on V7
+
+V7 runs stride-two depthwise convolutions as stride-one jobs followed by
+first-pixel pooling, which go through the reshuffle. It set the input
+offset of those jobs only in a few size-dependent cases, so with SAME
+padding on odd sizes the top and left padding was lost and the output
+shifted by one pixel, as on V8.
+
+Use the V8 offset calculation for every depthwise job on the first-pixel
+path, and keep the padding mode bits V8-only.
+
+This fixes deeplabv3.0004, .0011, .0022 and posenet_mobilenet_v1.0003,
+.0007, .0011 on the A311D.
+
+Signed-off-by: Zmicier Prybysh <zprybysh@baylibre.com>
+---
+ src/etnaviv/ci/etnaviv-vipnano-fails.txt    | 6 ------
+ src/gallium/drivers/etnaviv/etnaviv_ml_nn.c | 6 +++---
+ 2 files changed, 3 insertions(+), 9 deletions(-)
+
+diff --git a/src/etnaviv/ci/etnaviv-vipnano-fails.txt b/src/etnaviv/ci/etnaviv-vipnano-fails.txt
+index 8869ded..650f6f3 100644
+--- a/src/etnaviv/ci/etnaviv-vipnano-fails.txt
++++ b/src/etnaviv/ci/etnaviv-vipnano-fails.txt
+@@ -1,9 +1,3 @@
+-teflon/deeplabv3.0004,Fail
+-teflon/deeplabv3.0011,Fail
+-teflon/deeplabv3.0022,Fail
+ teflon/deeplabv3.whole,Fail
+ 
+-teflon/posenet_mobilenet_v1.0003,Fail
+-teflon/posenet_mobilenet_v1.0007,Fail
+-teflon/posenet_mobilenet_v1.0011,Fail
+ teflon/posenet_mobilenet_v1.whole,Fail
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+index ef715aa..f6173de 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+@@ -1134,7 +1134,7 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+       }
+    }
+ 
+-   if (nn_core_version == 8 && operation->depthwise &&
++   if (operation->depthwise && operation->pooling_first_pixel &&
+        operation->stride == 2 && operation->padding_same) {
+       /* Find how much input the filters cover, including padding. */
+       int total_x = (output_width - 1) * operation->stride + weight_width;
+@@ -1159,8 +1159,8 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+       map->in_image_y_offset_bit_3 = offset_y >> 3;
+ 
+       /* Use the V8 padding mode where the input offset is negative. */
+-      map->in_image_x_padding_mode = padding_x != 0;
+-      map->in_image_y_padding_mode = padding_y != 0;
++      map->in_image_x_padding_mode = nn_core_version == 8 && padding_x != 0;
++      map->in_image_y_padding_mode = nn_core_version == 8 && padding_y != 0;
+    }
+ 
+    struct pipe_resource *output = etna_ml_get_resource(subgraph, operation->output_tensors[0]);
+-- 
+2.43.0
+

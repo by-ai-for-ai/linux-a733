@@ -1,0 +1,90 @@
+From 4cb971569868c147c78f9c431b1e51670a1db577 Mon Sep 17 00:00:00 2001
+From: Phong LE <ple@baylibre.com>
+Date: Fri, 27 Nov 2026 18:11:33 +0100
+Subject: [PATCH 13/14] etnaviv/ml: convert output layout whenever pixels > 1
+ and channels > 1
+
+Rename is_3d() to layout_affects_element_order() to check the condition
+pixels > 1 and channels > 1, which needs detransposing and swap width/height
+in create_detranspose_config() when input_width == 1 so the TP detranspose
+handles singleton-width outputs.
+
+This fixes teflon/movenet_lightning.0155 and teflon/movenet_thunder.0155 on
+i.MX8M Plus (VIPNano-SI+), so remove them from the expected fails list.
+
+Signed-off-by: Phong LE <ple@baylibre.com>
+---
+ src/etnaviv/ci/etnaviv-vipnano-si-plus-fails.txt |  2 --
+ src/gallium/drivers/etnaviv/etnaviv_ml.c         | 16 +++++++++++-----
+ src/gallium/drivers/etnaviv/etnaviv_ml_tp.c      |  4 ++++
+ 3 files changed, 15 insertions(+), 7 deletions(-)
+
+diff --git a/src/etnaviv/ci/etnaviv-vipnano-si-plus-fails.txt b/src/etnaviv/ci/etnaviv-vipnano-si-plus-fails.txt
+index ff890ed..cac57e9 100644
+--- a/src/etnaviv/ci/etnaviv-vipnano-si-plus-fails.txt
++++ b/src/etnaviv/ci/etnaviv-vipnano-si-plus-fails.txt
+@@ -24,10 +24,8 @@ teflon/efficientdet_lite3x.whole,Fail
+ 
+ teflon/inception_v1.whole,Fail
+ 
+-teflon/movenet_lightning.0155,Fail
+ teflon/movenet_lightning.whole,Fail
+ 
+-teflon/movenet_thunder.0155,Fail
+ teflon/movenet_thunder.whole,Fail
+ 
+ teflon/posenet_mobilenet_v1.0003,Fail
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml.c b/src/gallium/drivers/etnaviv/etnaviv_ml.c
+index 37a6f38..308c690 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml.c
+@@ -317,12 +317,18 @@ add_bypass(const struct pipe_ml_operation *poperation, unsigned input_tensor,
+    list_addtail(&operation->link, etna_operations);
+ }
+ 
++/*
++ * For simple tensors with one pixel and/or one channel, the data layout is
++ * identical regardless of NHWC or NCHW format. A layout conversion is only
++ * required when the tensor has more than 1 channel and more than 1 pixel.
++ */
+ static bool
+-is_3d(struct pipe_tensor *tensor)
++layout_affects_element_order(const struct pipe_tensor *tensor)
+ {
+-   return tensor->dims[1] > 1 &&
+-          tensor->dims[2] > 1 &&
+-          tensor->dims[3] > 1;
++   unsigned pixels = tensor->dims[1] * tensor->dims[2];
++   unsigned channels = tensor->dims[3];
++
++   return pixels > 1 && channels > 1;
+ }
+ 
+ /** Tensor layout inference:
+@@ -531,7 +537,7 @@ lower_operations(struct etna_ml_subgraph *subgraph,
+ 
+          ML_DBG("type %d i %d tensor %d layout %d == %d\n", poperation->type, i, poperation->output_tensors[i]->index, tensor->exp_layout, tensor->act_layout);
+          if (!etna_ml_find_consumer(poperations, count, poperation->output_tensors[i]->index) &&
+-             is_3d(poperation->output_tensors[i]) &&
++             layout_affects_element_order(poperation->output_tensors[i]) &&
+              tensor->exp_layout != tensor->act_layout) {
+             ML_DBG("Adding detranspose.\n");
+             struct etna_operation *detranspose = calloc(1, sizeof(*detranspose));
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml_tp.c b/src/gallium/drivers/etnaviv/etnaviv_ml_tp.c
+index e288b3d..2fbfa27 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml_tp.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml_tp.c
+@@ -297,6 +297,10 @@ create_detranspose_config(struct etna_ml_subgraph *subgraph, const struct etna_o
+    unsigned input_width = operation->input_width;
+    unsigned input_height = operation->input_height;
+    unsigned input_channels = operation->input_channels;
++   if (input_width == 1) {
++      input_width = input_height;
++      input_height = 1;
++   }
+    struct etna_bo *bo = etna_ml_create_bo(subgraph->screen, sizeof(struct etna_tp_params));
+ 
+    etna_bo_cpu_prep(bo, DRM_ETNA_PREP_WRITE);
+-- 
+2.43.0
+

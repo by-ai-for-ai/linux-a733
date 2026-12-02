@@ -1,0 +1,74 @@
+From 0cd6ff0bbd645267ac392a8d333cf0fa0308c1aa Mon Sep 17 00:00:00 2001
+From: Jacob George <jacob@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 16:36:53 -0500
+Subject: [PATCH 07/14] etnaviv/ml: use channel-plane Y strides on cores with
+ NN_CMD_SUPPORT_SLICE
+
+On the VIP9000 NanoDI+ in the Allwinner A733 the in_image_y_stride and
+out_image_y_stride fields of the NN descriptor hold the distance between
+two channel planes (width * height), not the image height. The vendor
+stack programs 50176 (224 * 224) and 12544 (112 * 112) for a 224x224
+input and 112x112 output.
+
+With the height in these fields, every output channel is written at a
+112-byte offset from the previous one: a 112x112x32 convolution touches
+only the first 112 * 112 + 31 * 112 bytes of its output buffer, which is
+what we observed on hardware.
+
+Of the cores in the hardware databases, NN_CMD_SUPPORT_SLICE is the
+feature bit that the A733 has and the T527 and i.MX8M Plus (which work
+with the height) do not, so use it to select the plane stride.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/etnaviv/common/etna_core_info.h         | 1 +
+ src/etnaviv/hwdb/etna_hwdb.c                | 1 +
+ src/gallium/drivers/etnaviv/etnaviv_ml_nn.c | 8 ++++++++
+ 3 files changed, 10 insertions(+)
+
+diff --git a/src/etnaviv/common/etna_core_info.h b/src/etnaviv/common/etna_core_info.h
+index 2954ee4..2579b4d 100644
+--- a/src/etnaviv/common/etna_core_info.h
++++ b/src/etnaviv/common/etna_core_info.h
+@@ -73,6 +73,7 @@ enum ENUM_PACKED etna_feature {
+    ETNA_FEATURE_NN_XYDP0,
+    ETNA_FEATURE_NN_FLOAT_POST_MULT,
+    ETNA_FEATURE_NN_NATIVE_STRIDE_TWO,
++   ETNA_FEATURE_NN_CMD_SUPPORT_SLICE,
+    ETNA_FEATURE_YUV420_TILER,
+    ETNA_FEATURE_MSAA_FRAGMENT_OPERATION,
+    ETNA_FEATURE_S8,
+diff --git a/src/etnaviv/hwdb/etna_hwdb.c b/src/etnaviv/hwdb/etna_hwdb.c
+index b93a64d..0ea6ecc 100644
+--- a/src/etnaviv/hwdb/etna_hwdb.c
++++ b/src/etnaviv/hwdb/etna_hwdb.c
+@@ -116,6 +116,7 @@ etna_query_feature_db(struct etna_core_info *info)
+    ETNA_FEATURE(NN_XYDP0, NN_XYDP0);
+    ETNA_FEATURE(NN_FLOAT_POST_MULT, NN_FLOAT_POST_MULT);
+    ETNA_FEATURE(NN_NATIVE_STRIDE_TWO, NN_NATIVE_STRIDE_TWO);
++   ETNA_FEATURE(NN_CMD_SUPPORT_SLICE, NN_CMD_SUPPORT_SLICE);
+ 
+    ETNA_FEATURE(MSAA_FRAGMENT_OPERATION, MSAA_FRAGMENT_OPERATION);
+    ETNA_FEATURE(REG_RSS8, S8);
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+index f6173de..462c9c1 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+@@ -1173,6 +1173,14 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+    map->out_image_x_stride = map->out_image_x_size;
+    map->out_image_y_stride = map->out_image_y_size;
+ 
++   if (etna_core_has_feature(etna_gpu_get_core_info(screen->npu), ETNA_FEATURE_NN_CMD_SUPPORT_SLICE)) {
++      /* On these cores the Y stride fields hold the distance between two
++       * channel planes, not the image height.
++       */
++      map->in_image_y_stride = input_width * input_height;
++      map->out_image_y_stride = output_width * output_height;
++   }
++
+    map->out_image_data_type = ETNA_NN_INT8;
+    map->out_image_data_type_bit_2 = ETNA_NN_INT8 >> 2;
+    map->out_image_circular_buf_size = 0x0;
+-- 
+2.43.0
+

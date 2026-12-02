@@ -1,0 +1,25 @@
+From 0d75808e645a63bb0b83b7e575d44833dc5566d4 Mon Sep 17 00:00:00 2001
+From: Jacob George <jacob@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 16:38:22 -0500
+Subject: [PATCH 10/14] fixup: drop duplicate npu_info when !46509 and !46510
+ are combined
+
+---
+ src/gallium/drivers/etnaviv/etnaviv_ml_nn.c | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+index 692709d..75d49fe 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+@@ -1322,7 +1322,6 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+ 
+    float conv_scale = (operation->input_scale * operation->weight_scale) / operation->output_scale;
+    uint32_t scale_bits = fui(conv_scale);
+-   const struct etna_core_info *npu_info = etna_gpu_get_core_info(screen->npu);
+    /* Taken from https://github.com/pytorch/QNNPACK/blob/master/src/qnnpack/requantization.h#L130 */
+    unsigned shift = 127 + 31 - 32 - (scale_bits >> 23);
+    if (etna_core_has_feature(npu_info, ETNA_FEATURE_NN_FLOAT_POST_MULT))
+-- 
+2.43.0
+

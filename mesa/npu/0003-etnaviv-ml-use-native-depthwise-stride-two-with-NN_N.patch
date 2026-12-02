@@ -1,0 +1,98 @@
+From 1ec904bd0b41de88103d666ad79031a59852811c Mon Sep 17 00:00:00 2001
+From: Phong LE <ple@baylibre.com>
+Date: Fri, 27 Nov 2026 17:36:31 +0100
+Subject: [PATCH 03/14] etnaviv/ml: use native depthwise stride two with
+ NN_NATIVE_STRIDE_TWO
+
+Use NN_NATIVE_STRIDE_TWO in HWDB and use the WORD20 bit 30 native
+stride-two encoding only on cores that support it, for instance
+Allwinner T527.
+Keep ETNA_NN_POOLING_FIRST_PIXEL on V8 cores without
+NN_NATIVE_STRIDE_TWO, for instance i.MX8MP.
+
+Signed-off-by: Phong LE <ple@baylibre.com>
+---
+ src/etnaviv/common/etna_core_info.h         |  1 +
+ src/etnaviv/hwdb/etna_hwdb.c                |  1 +
+ src/gallium/drivers/etnaviv/etnaviv_ml_nn.c | 26 +++++++++++++++++----
+ 3 files changed, 24 insertions(+), 4 deletions(-)
+
+diff --git a/src/etnaviv/common/etna_core_info.h b/src/etnaviv/common/etna_core_info.h
+index a295fa7..2954ee4 100644
+--- a/src/etnaviv/common/etna_core_info.h
++++ b/src/etnaviv/common/etna_core_info.h
+@@ -72,6 +72,7 @@ enum ENUM_PACKED etna_feature {
+    ETNA_FEATURE_VIP_V7,
+    ETNA_FEATURE_NN_XYDP0,
+    ETNA_FEATURE_NN_FLOAT_POST_MULT,
++   ETNA_FEATURE_NN_NATIVE_STRIDE_TWO,
+    ETNA_FEATURE_YUV420_TILER,
+    ETNA_FEATURE_MSAA_FRAGMENT_OPERATION,
+    ETNA_FEATURE_S8,
+diff --git a/src/etnaviv/hwdb/etna_hwdb.c b/src/etnaviv/hwdb/etna_hwdb.c
+index 17ae31d..b93a64d 100644
+--- a/src/etnaviv/hwdb/etna_hwdb.c
++++ b/src/etnaviv/hwdb/etna_hwdb.c
+@@ -115,6 +115,7 @@ etna_query_feature_db(struct etna_core_info *info)
+    ETNA_FEATURE(VIP_V7, VIP_V7);
+    ETNA_FEATURE(NN_XYDP0, NN_XYDP0);
+    ETNA_FEATURE(NN_FLOAT_POST_MULT, NN_FLOAT_POST_MULT);
++   ETNA_FEATURE(NN_NATIVE_STRIDE_TWO, NN_NATIVE_STRIDE_TWO);
+ 
+    ETNA_FEATURE(MSAA_FRAGMENT_OPERATION, MSAA_FRAGMENT_OPERATION);
+    ETNA_FEATURE(REG_RSS8, S8);
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+index 618daf3..9e6e20b 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+@@ -144,7 +144,9 @@ struct etna_nn_params {
+ 
+    /* 20 */
+    FIELD(in_image_circular_buf_size, 26) /* >> 6 */
+-   FIELD(unused9, 6)
++   FIELD(reserved_word20_bits_26_29, 4)
++   FIELD(depthwise_stride_2, 1) /* V8: native stride 2, WORD20 bit 30 */
++   FIELD(reserved_word20_bit_31, 1)
+ 
+    /* 21 */
+    FIELD(in_image_circular_buf_end_addr_plus_1, 26) /* >> 6 */
+@@ -1062,7 +1064,9 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+    map->unused7_2 = 0x0;
+    map->unused7_3 = 0x0;
+    map->unused8 = 0x0;
+-   map->unused9 = 0x0;
++   map->reserved_word20_bits_26_29 = 0x0;
++   map->depthwise_stride_2 = 0x0;
++   map->reserved_word20_bit_31 = 0x0;
+    map->unused10 = 0x0;
+    map->unused11 = 0x0;
+    map->unused12 = 0x0;
+@@ -1143,9 +1147,23 @@ create_nn_config(struct etna_ml_subgraph *subgraph, const struct etna_operation
+    map->out_image_circular_buf_end_addr_plus_1 = 0xFFFFFFFF >> 6;
+    map->out_zero_point = operation->output_zero_point;
+ 
++   const struct etna_core_info *npu_info = etna_gpu_get_core_info(screen->npu);
++
+    if (operation->pooling_first_pixel) {
+-      map->pooling = ETNA_NN_POOLING_FIRST_PIXEL;
+-      map->pooling_xy_size = 0x0;
++      if (etna_core_has_feature(npu_info, ETNA_FEATURE_NN_NATIVE_STRIDE_TWO) &&
++          operation->depthwise) {
++         /* V8 depthwise uses native stride 2. The legacy first-pixel
++          * pooling encoding hangs on VIP9000 (T527).
++          * Keep the pre-stride dimensions below and the final strides.
++          */
++         assert(operation->stride == 2);
++         map->pooling = ETNA_NN_POOLING_NON;
++         map->pooling_xy_size = 0x1;
++         map->depthwise_stride_2 = 0x1;
++      } else {
++         map->pooling = ETNA_NN_POOLING_FIRST_PIXEL;
++         map->pooling_xy_size = 0x0;
++      }
+ 
+       map->out_image_x_size *= 2;
+       map->out_image_y_size *= 2;
+-- 
+2.43.0
+

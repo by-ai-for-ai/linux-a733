@@ -1,0 +1,42 @@
+From b043584f7c8b4b490bfa864574772ca53dfb1857 Mon Sep 17 00:00:00 2001
+From: Jacob George <jacob@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 16:37:06 -0500
+Subject: [PATCH 08/14] etnaviv/ml: limit V8 tiles to three rows on cores with
+ NN_CMD_SUPPORT_SLICE
+
+On the VIP9000 NanoDI+ in the Allwinner A733, several 1x1 convolutions
+hang with four-row tiles: the job never completes, the idle register
+reads FE, SH and NN busy, and the output buffer is never written. This
+was reproduced with mobilenetv1 layer 2, inception layer 2, yolox
+layer 14 and ssdmobilenetv2 layer 12. Larger 1x1 convolutions (e.g.
+mobiledet layer 16, inception layers 5/22/63) were not affected.
+
+With three, two or one rows all of these complete and match the CPU
+reference exactly. Use three rows on these cores.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gallium/drivers/etnaviv/etnaviv_ml_nn_v8.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml_nn_v8.c b/src/gallium/drivers/etnaviv/etnaviv_ml_nn_v8.c
+index 6a6267b..9f9d5fd 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml_nn_v8.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml_nn_v8.c
+@@ -138,6 +138,13 @@ etna_ml_calculate_tiling_v8(struct etna_screen *screen, const struct etna_operat
+    /* TODO: Find the optimal value, or at least let the user override it */
+    tile_height = MIN2(tile_height, 4);
+ 
++   /* With four rows per tile some 1x1 convolutions never finish on the
++    * VIP9000 NanoDI+ (A733): FE, SH and NN stay busy and nothing is
++    * written. Three rows or fewer work for every layer we tried.
++    */
++   if (etna_core_has_feature(etna_gpu_get_core_info(screen->npu), ETNA_FEATURE_NN_CMD_SUPPORT_SLICE))
++      tile_height = MIN2(tile_height, 3);
++
+    if (operation->stride > 1 && tile_height % 2 > 0)
+       tile_height -= 1;
+ 
+-- 
+2.43.0
+
