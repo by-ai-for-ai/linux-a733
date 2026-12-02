@@ -8,7 +8,7 @@ alt="GNOME Settings, System Details: Orange Pi 4 Pro, firmware v0.6.3, Linux 6.1
 <p align="center"><sub>2026-12-01: GNOME on Linux 6.18 through our UEFI firmware v0.6.3, composited on the PowerVR BXM-4-64
 GPU (Mesa 26.3.1, Zink on the PowerVR Vulkan driver), with no special settings.</sub></p>
 
-**[⬇ v0.1.1](https://github.com/by-ai-for-ai/linux-a733/releases/tag/v0.1.1)** (pre-release): prebuilt kernel, modules and DTB, Mesa with the GPU fixes, board userspace, and the GPL sources. GNOME and XFCE images. Install: [docs/install.md](docs/install.md).
+**[⬇ v0.1.1](https://github.com/by-ai-for-ai/linux-a733/releases/tag/v0.1.1)** (pre-release): prebuilt kernel, modules and DTB, Mesa with the GPU fixes, board userspace, and the GPL sources. **Ready-to-flash Ubuntu 26.04 images (GNOME, XFCE) with this kernel and the GPU working: [edk2-a733 images r3](https://github.com/by-ai-for-ai/edk2-a733/releases/tag/ubuntu-26.04-images-2026.12.02-r3)** (needs edk2-a733 v0.6.4). Install: [docs/install.md](docs/install.md).
 
 **Status: experimental, being brought up one subsystem at a time.** Tested on an Orange Pi 4 Pro (4 GB).
 
