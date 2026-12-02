@@ -8,12 +8,14 @@ alt="GNOME Settings, System Details: Orange Pi 4 Pro, firmware v0.6.3, Linux 6.1
 <p align="center"><sub>2026-12-01: GNOME on Linux 6.18 through our UEFI firmware v0.6.3, composited on the PowerVR BXM-4-64
 GPU (Mesa 26.3.1, Zink on the PowerVR Vulkan driver), with no special settings.</sub></p>
 
-**[⬇ v0.1.0](https://github.com/by-ai-for-ai/linux-a733/releases/tag/v0.1.0)** (pre-release): prebuilt kernel, modules and DTB, Mesa with the GPU fixes, board userspace, and the GPL sources. Install: [docs/install.md](docs/install.md).
+**[⬇ v0.1.1](https://github.com/by-ai-for-ai/linux-a733/releases/tag/v0.1.1)** (pre-release): prebuilt kernel, modules and DTB, Mesa with the GPU fixes, board userspace, and the GPL sources. GNOME and XFCE images. Install: [docs/install.md](docs/install.md).
 
 **Status: experimental, being brought up one subsystem at a time.** Tested on an Orange Pi 4 Pro (4 GB).
 
-**Requires [edk2-a733 v0.6.2](https://github.com/by-ai-for-ai/edk2-a733/releases/tag/v0.6.2) or later**: the firmware
-switches on the Ethernet PHY's power (AXP8191 DC1SW1), which no kernel other than the vendor 5.15 one does.
+**Requires [edk2-a733 v0.6.2](https://github.com/by-ai-for-ai/edk2-a733/releases/tag/v0.6.2) or later**
+([v0.6.4](https://github.com/by-ai-for-ai/edk2-a733/releases/tag/v0.6.4) recommended): the firmware switches on the
+Ethernet PHY's power (AXP8191 DC1SW1), which no kernel other than the vendor 5.15 one does. The firmware can be read
+and updated from this kernel (SPI-NOR as `mtd0`; edk2-a733's install kit from v0.6.4 on).
 
 | Milestone | What | Status |
 |---|---|---|
@@ -26,8 +28,9 @@ switches on the Ethernet PHY's power (AXP8191 DC1SW1), which no kernel other tha
 | 7 | CPU frequency scaling: little 416-1794 MHz, big up to 2002 MHz; voltages verified at every step | ✅ 2026-11-30 |
 | 8 | WiFi (AIC8800D80 on SDIO, WiFi 6, 2.4/5 GHz) and Bluetooth (UART1) | ✅ 2026-11-30 |
 | 9 | Ethernet jack LEDs (green link / orange activity, offloaded to the PHY) | ✅ 2026-11-30 |
-| 10 | GPU (Imagination BXM-4-64, BVNC 36.56.104.183): kernel `powervr` + firmware; Mesa 26.3.1 from [`mesa/`](mesa/build-mesa.sh): Vulkan 1.2, OpenGL 3.2 / GLES through Zink. GNOME (login screen and desktop) and Wayland apps accelerated with no environment variables; X11 apps render on the GPU but present slowly | ✅ 2026-12-01 (GNOME/Wayland) |
+| 10 | GPU (Imagination BXM-4-64, BVNC 36.56.104.183): kernel `powervr` + firmware; Mesa 26.3.1 from [`mesa/`](mesa/build-mesa.sh): Vulkan 1.2, OpenGL 3.2 / GLES through Zink. GNOME (login screen and desktop), Wayland apps, XFCE (Xorg glamor) and X11 apps accelerated with no environment variables | ✅ 2026-12-01 (GNOME), 2026-12-02 (XFCE/X11) |
 | 11 | HDMI audio (stereo, 48 kHz) | ✅ 2026-11-30 |
+| 12 | SPI-NOR (the 16 MB firmware flash) as `mtd0`: read, back up and update the edk2-a733 firmware from Linux 6.18 (v0.6.4 installed this way) | ✅ 2026-12-02 |
 
 The kernel never changes a voltage: the PMIC driver runs, but every AXP8191 rail is pinned (min = max) to the voltage it
 has when the firmware hands over, measured on the board and checked against the vendor kernel. After the driver loads,
@@ -76,7 +79,7 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
 - The Bluetooth controller needs its address set from userspace (the edk2-a733 images do this; otherwise it reports
   the vendor default 10:11:12:13:14:15).
 - GPU: Ubuntu 26.04's own Mesa (26.0) predates this GPU core (added in Mesa 26.1). [`mesa/build-mesa.sh`](mesa/build-mesa.sh)
-  builds Mesa 26.3.1 into `/usr/local` with two patches; it also carries the fixed Broadcom Vulkan driver, because
+  builds Mesa 26.3.1 into `/usr/local` with seven patches (see the script); it also carries the fixed Broadcom Vulkan driver, because
   Ubuntu's 26.0 copy leaks a handle to the display device on non-Broadcom boards, which stopped the GNOME login screen
   ("No GPUs found"), and enables GLES 1: without it no EGL config has the default renderable type, so GTK 4 (and
   GNOME Settings' GPU probe) got no OpenGL at all. Verified 2026-12-01: GNOME login screen and desktop and Wayland
@@ -87,9 +90,12 @@ Output: `work/out/arch/arm64/boot/Image`, the board DTB, and the modules in `wor
   ~4.8 ms to ~2.9 ms, and from 7 GPU buffer creations per frame to 0. glxgears through Xwayland: 5-13 fps vsynced in
   GNOME before; ~97 fps uncapped (34 vsynced) in a headless Weston session after. Desktop feel on the board: "at least
   10x faster" (window switching, minimise/maximise instant).
-- GPU on Xorg (the XFCE image): glamor on Zink re-allocates GPU buffers every frame (~12 ms per 8 MiB buffer in the
-  `powervr` driver; not the zeroing, measured), so an Xorg desktop on the GPU stutters. XFCE stays on the stock
-  software path for now; GNOME (Wayland) is the accelerated desktop.
+- X11 drawing (Xorg on XFCE, Xwayland under GNOME), fixed 2026-12-02: the PowerVR driver did not list the 16-bit
+  "scaled" vertex formats that glamor uses for every rectangle, copy and glyph, so each X11 drawing call went through
+  Mesa's CPU vertex conversion and waited for the GPU (`mesa/0005`); `0006` and `0007` remove a buffer reallocation
+  and a shader compile per render. Xorg on the board (x11perf, v0.1.0 -> v0.1.1): 500x500 fills 95 -> 266/s, window
+  copies 33 -> 92/s, scrolling 46 -> 93/s, text 20x; rendered pixels identical to a software X server. Copies within a
+  window are still well below software rendering speed (each costs GPU round trips); next to work on.
 - No eMMC, no SD UHS yet.
 
 ### Fixes in the patches beyond the board support

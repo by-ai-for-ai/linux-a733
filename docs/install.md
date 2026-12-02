@@ -1,7 +1,7 @@
 # Installing the 6.18 kernel next to the 5.15 one (testers)
 
-Tested on the edk2-a733 Ubuntu 26.04 GNOME image (SD card or NVMe root). The XFCE image is not covered yet: with this
-Mesa, Xorg's glamor would run on the GPU, which has not been tested. Needs edk2-a733 v0.6.2 or later. The 5.15 kernel
+Tested on the edk2-a733 Ubuntu 26.04 GNOME image (NVMe root) and XFCE image (SD card root): GNOME composites on the
+GPU, and XFCE's Xorg draws on the GPU (glamor). Needs edk2-a733 v0.6.2 or later (v0.6.4 recommended). The 5.15 kernel
 stays installed as a second GRUB entry, so you can always go back.
 
 1. Find the root partition's PARTUUID (6.18 has no initrd yet, so `root=UUID=` will not work):
@@ -50,6 +50,7 @@ stays installed as a second GRUB entry, so you can always go back.
        }
 
 7. Reboot. GNOME's Settings > System > About should show `zink Vulkan 1.2 (PowerVR B-Series BXM-4-64 MC1)` as Graphics.
+   On XFCE, `grep glamor /var/log/Xorg.0.log` should say `glamor X acceleration enabled on zink Vulkan 1.2(PowerVR ...)`.
 
 `clk_ignore_unused pd_ignore_unused regulator_ignore_unused` keep the clocks, power domains and PMIC rails the
 firmware turned on, for blocks that have no driver yet. `video=HDMI-A-1:e` forces the HDMI output on: without it the

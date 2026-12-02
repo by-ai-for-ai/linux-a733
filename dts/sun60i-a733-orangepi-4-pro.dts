@@ -2205,10 +2205,6 @@
 	status = "disabled";
 };
 
-&spi0 {
-	status = "disabled";
-};
-
 &flash0 {
 	status = "disabled";
 };

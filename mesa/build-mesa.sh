@@ -17,6 +17,14 @@
 #    render, and allocated + freed a command-stream and an SPM-state buffer per render. Through zink that is every
 #    frame. 0003 pools datasets, 0004 reuses small CPU-mapped buffers (zeroed). Offscreen frame cost on the BXM-4-64:
 #    4.77 -> 2.88 ms, GPU buffer creations per frame 7 -> 0.
+#  * patches/0005: the PowerVR driver did not list the 8/16-bit USCALED/SSCALED vertex formats (its vertex fetch
+#    already converts them). OpenGL GL_SHORT/GL_BYTE attributes are these formats, and Xorg's glamor draws every
+#    rectangle, copy and glyph with GL_SHORT positions: each X11 drawing call went through Mesa's CPU vertex
+#    conversion, which waited for the GPU. Text drawing 20x faster, fills 2.5x (Xorg/XFCE and Xwayland).
+#  * patches/0006: keep the partial-render scratch buffer when a later render needs a smaller one, instead of
+#    freeing and reallocating it whenever consecutive renders differ in size (every glamor copy did).
+#  * patches/0007: cache the compiled tile-init (load-op) shaders; they were compiled by the full shader
+#    compiler on every vkCmdBeginRendering. Offscreen frame cost 3.2 -> 2.8 ms.
 #  * gles1 enabled: without it no EGL config carries EGL_OPENGL_ES_BIT, the default EGL_RENDERABLE_TYPE of
 #    eglChooseConfig, so programs that don't ask for a renderable type (GTK 4, hence GNOME Settings' renderer
 #    probe and every GTK 4 app's GL renderer) get "No EGL configuration available".

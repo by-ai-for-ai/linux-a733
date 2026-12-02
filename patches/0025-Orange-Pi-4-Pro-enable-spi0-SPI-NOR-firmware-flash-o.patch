@@ -1,0 +1,36 @@
+From 27ece4653c4b5498b0d061d9a2c0d5381e2dffca Mon Sep 17 00:00:00 2001
+From: Neo <vehoelite@gmail.com>
+Date: Wed, 2 Dec 2026 08:26:40 -0500
+Subject: [PATCH] Orange Pi 4 Pro: enable spi0 (SPI-NOR firmware flash) on
+ Linux 6.18
+
+A bring-up block at the end of the DTS still disabled spi0, overriding the
+spi0 node with its spi-nor child earlier in the file. With it enabled the
+spi-sunxi-ng driver probes and the 16 MB SPI-NOR appears as mtd0, so the
+edk2-a733 firmware can be read, backed up and updated from Linux 6.18
+(verified: two identical full reads, boot0 and the v0.6.3 package matched
+byte for byte, then v0.6.4 written and read back identical).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts | 4 ----
+ 1 file changed, 4 deletions(-)
+
+diff --git a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+index b94eb1f6..a520f06c 100644
+--- a/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
++++ b/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts
+@@ -2205,10 +2205,6 @@
+ 	status = "disabled";
+ };
+ 
+-&spi0 {
+-	status = "disabled";
+-};
+-
+ &flash0 {
+ 	status = "disabled";
+ };
+-- 
+2.43.0
+
