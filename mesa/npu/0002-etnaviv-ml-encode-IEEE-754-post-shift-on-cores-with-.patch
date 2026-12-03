@@ -1,7 +1,7 @@
 From 9785af0bb27dae8b18dcb15e27512039ad4faf96 Mon Sep 17 00:00:00 2001
 From: Phong LE <ple@baylibre.com>
 Date: Tue, 1 Dec 2026 15:26:17 +0100
-Subject: [PATCH 02/15] etnaviv/ml: encode IEEE-754 post shift on cores with
+Subject: [PATCH 02/17] etnaviv/ml: encode IEEE-754 post shift on cores with
  NN_FLOAT_POST_MULT
 
 Use NN_FLOAT_POST_MULT in HWDB and encode the raw IEEE-754 exponent in

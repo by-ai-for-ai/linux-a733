@@ -1,0 +1,138 @@
+From 9bd82d663a48849afe66de47cbed414a13d37700 Mon Sep 17 00:00:00 2001
+From: Jacob George <jacob@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 18:48:46 -0500
+Subject: [PATCH 16/17] etnaviv/ml: transpose subgraph inputs straight from the
+ caller's tensor
+
+When a CPU layout conversion reads a subgraph input, take the data from
+the caller's (cached) tensor instead of reading back the write-combined
+buffer it was just uploaded to, transpose in blocks of 64 pixels, and
+write the result with a single copy.
+
+SSDLite MobileDet input (160x160x32): 9.5 ms -> 2.5 ms.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gallium/drivers/etnaviv/etnaviv_ml.c | 90 ++++++++++++++++--------
+ 1 file changed, 60 insertions(+), 30 deletions(-)
+
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml.c b/src/gallium/drivers/etnaviv/etnaviv_ml.c
+index 7c1bcbc..54e7328 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml.c
+@@ -957,44 +957,65 @@ close_batch(struct pipe_context *pctx)
+  * The caller submits the queued NPU jobs first, so mapping the buffers waits for their results.
+  */
+ static void
+-etna_ml_tp_on_cpu(struct pipe_context *pctx, const struct etna_vip_instruction *operation)
++etna_ml_tp_on_cpu(struct pipe_context *pctx, const struct etna_vip_instruction *operation,
++                  const uint8_t *user_src, bool user_signed)
+ {
+    unsigned w = operation->tp_width, h = operation->tp_height, c = operation->tp_channels;
+-   unsigned size = w * h * c;
+-   struct pipe_transfer *in_transfer, *out_transfer;
+-   const uint8_t *in = pipe_buffer_map_range(pctx, operation->input, operation->input_offset, size,
+-                                             PIPE_MAP_READ, &in_transfer);
+-   uint8_t *out = pipe_buffer_map_range(pctx, operation->output, operation->output_offset, size,
+-                                        PIPE_MAP_WRITE, &out_transfer);
++   unsigned pixels = w * h;
++   unsigned size = pixels * c;
++   struct pipe_transfer *in_transfer = NULL, *out_transfer;
++   uint8_t *src = malloc(size), *tmp = malloc(size);
++
++   if (!src || !tmp)
++      goto out;
+ 
+-   /* The mappings are write-combined: read the source once with memcpy and
+-    * write the destination in order.
++   /* The buffer mappings are write-combined, so work in cached memory: take
++    * the source from the caller's tensor when it is a subgraph input, or read
++    * the mapping once with memcpy, and write the result with one memcpy.
+     */
+-   uint8_t *src = malloc(size);
+-   if (!src) {
+-      pipe_buffer_unmap(pctx, out_transfer);
++   if (user_src) {
++      if (user_signed)
++         for (unsigned k = 0; k < size; k++)
++            src[k] = user_src[k] ^ 0x80;
++      else
++         memcpy(src, user_src, size);
++   } else {
++      const uint8_t *in = pipe_buffer_map_range(pctx, operation->input, operation->input_offset, size,
++                                                PIPE_MAP_READ, &in_transfer);
++      memcpy(src, in, size);
+       pipe_buffer_unmap(pctx, in_transfer);
+-      return;
+    }
+-   memcpy(src, in, size);
+-
+-   if (operation->tp_type == ETNA_ML_TP_TRANSPOSE) {
+-      uint8_t *dst = out;
+-      for (unsigned z = 0; z < c; z++)
+-         for (unsigned x = 0; x < w; x++)
+-            for (unsigned y = 0; y < h; y++)
+-               *dst++ = src[(x * h + y) * c + z];
+-   } else {
+-      uint8_t *dst = out;
+-      for (unsigned x = 0; x < w; x++)
+-         for (unsigned y = 0; y < h; y++)
+-            for (unsigned z = 0; z < c; z++)
+-               *dst++ = src[(z * w + x) * h + y];
++
++   /* NHWC pixel p = x * h + y; NPU layout is [c][p]. Work in blocks of 64
++    * pixels so that the NHWC side of each block stays in the L1 cache.
++    */
++   for (unsigned p0 = 0; p0 < pixels; p0 += 64) {
++      unsigned n = MIN2(64, pixels - p0);
++      if (operation->tp_type == ETNA_ML_TP_TRANSPOSE) {
++         const uint8_t *blk = src + p0 * c;
++         for (unsigned z = 0; z < c; z++) {
++            uint8_t *dst = tmp + z * pixels + p0;
++            for (unsigned i = 0; i < n; i++)
++               dst[i] = blk[i * c + z];
++         }
++      } else {
++         uint8_t *blk = tmp + p0 * c;
++         for (unsigned z = 0; z < c; z++) {
++            const uint8_t *s = src + z * pixels + p0;
++            for (unsigned i = 0; i < n; i++)
++               blk[i * c + z] = s[i];
++         }
++      }
+    }
+-   free(src);
+ 
++   uint8_t *out = pipe_buffer_map_range(pctx, operation->output, operation->output_offset, size,
++                                        PIPE_MAP_WRITE, &out_transfer);
++   memcpy(out, tmp, size);
+    pipe_buffer_unmap(pctx, out_transfer);
+-   pipe_buffer_unmap(pctx, in_transfer);
++
++out:
++   free(src);
++   free(tmp);
+ }
+ 
+ void
+@@ -1099,7 +1120,16 @@ etna_ml_subgraph_invoke(struct pipe_context *pctx, struct pipe_ml_subgraph *psub
+                close_batch(pctx);
+                pctx->flush(pctx, NULL, 0);
+                stream = ctx->stream;
+-               etna_ml_tp_on_cpu(pctx, operation);
++               const uint8_t *user_src = NULL;
++               bool user_signed = false;
++               for (unsigned k = 0; k < inputs_count; k++) {
++                  struct etna_ml_tensor *t = etna_ml_get_tensor(subgraph, input_idxs[k]);
++                  if (t->resource == operation->input && t->offset == operation->input_offset) {
++                     user_src = inputs[k];
++                     user_signed = is_signed[k];
++                  }
++               }
++               etna_ml_tp_on_cpu(pctx, operation, user_src, user_signed);
+                break;
+             }
+             etna_ml_emit_operation_tp(pctx, subgraph, operation, i);
+-- 
+2.43.0
+

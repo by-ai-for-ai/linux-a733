@@ -1,7 +1,7 @@
 From d41da87f50484fd875e282c80c7a17a646ad5f50 Mon Sep 17 00:00:00 2001
 From: Phong LE <ple@baylibre.com>
 Date: Fri, 27 Nov 2026 18:11:33 +0100
-Subject: [PATCH 13/15] etnaviv/ml: convert output layout whenever pixels > 1
+Subject: [PATCH 13/17] etnaviv/ml: convert output layout whenever pixels > 1
  and channels > 1
 
 Rename is_3d() to layout_affects_element_order() to check the condition

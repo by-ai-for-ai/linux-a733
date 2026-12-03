@@ -1,0 +1,58 @@
+From f2ac38b136f67d3064601ba64fd6388e5c2c82b9 Mon Sep 17 00:00:00 2001
+From: Jacob George <jacob@by-ai-for-ai.com>
+Date: Wed, 2 Dec 2026 18:54:55 -0500
+Subject: [PATCH 17/17] etnaviv/ml: use the plain 1x1 form for additions on
+ NN_CMD_SUPPORT_SLICE cores
+
+The V8 addition lowering reshapes a W x H x C addition into a 1x4 (or
+1x3) convolution with a one-pixel-wide output and a mostly-zero W x 2W
+kernel. On the VIP9000 NanoDI+ in the Allwinner A733 this runs in
+one-pixel-wide tiles: the three 80x80x16 additions of SSDLite MobileDet
+took about 5 ms each, and additions were three quarters of the model's
+NPU time.
+
+Use the existing plain form there, a 1x1 convolution over the 2C
+concatenated channels. All 140 addition layers of the Teflon tests
+behave as before (136 pass; movenet 115/118 failed already), and the
+detections are unchanged.
+
+SSDLite MobileDet: 67 ms -> 20 ms. SSD MobileNet v2: 38 ms -> 22 ms.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gallium/drivers/etnaviv/etnaviv_ml_nn.c | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+index 75d49fe..6a9f324 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_ml_nn.c
+@@ -783,8 +783,15 @@ etna_ml_lower_add_v8(struct etna_ml_subgraph *subgraph,
+    unsigned input_height = poperation->input_tensors[0]->dims[2];
+    unsigned input_channels = poperation->input_tensors[0]->dims[3];
+ 
++   /* On cores with NN_CMD_SUPPORT_SLICE (e.g. the A733) the 1x4 and 1x3
++    * reshapes below give one-pixel-wide tiles and a dense W x 2W kernel; the
++    * plain 1x1 form over 2C channels is several times faster there.
++    */
++   bool plain = etna_core_has_feature(etna_gpu_get_core_info(subgraph->screen->npu),
++                                      ETNA_FEATURE_NN_CMD_SUPPORT_SLICE);
++
+    operation->input_count = 2;
+-   if (input_width % 2 == 0 &&
++   if (!plain && input_width % 2 == 0 &&
+        input_height * input_channels <= max_input_dim) {
+       operation->input_width = 4;
+       operation->input_height = input_height * input_channels;
+@@ -796,7 +803,7 @@ etna_ml_lower_add_v8(struct etna_ml_subgraph *subgraph,
+ 
+       operation->weight_width = 1;
+       operation->weight_height = operation->input_width;
+-   } else if (input_channels % 3 == 0 &&
++   } else if (!plain && input_channels % 3 == 0 &&
+               input_height * input_width <= max_input_dim) {
+       operation->input_width = 3;
+       operation->input_height = input_height * input_width;
+-- 
+2.43.0
+

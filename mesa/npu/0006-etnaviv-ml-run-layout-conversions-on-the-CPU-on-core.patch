@@ -1,7 +1,7 @@
 From 3dfa6c7c75a34aa28200b3f09d18489448f7965c Mon Sep 17 00:00:00 2001
 From: Jacob George <jacob@by-ai-for-ai.com>
 Date: Wed, 2 Dec 2026 16:36:10 -0500
-Subject: [PATCH 06/15] etnaviv/ml: run layout conversions on the CPU on cores
+Subject: [PATCH 06/17] etnaviv/ml: run layout conversions on the CPU on cores
  without a TP engine
 
 Some VIP9000 parts have no tensor processor (TPEngine_CoreCount = 0),

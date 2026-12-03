@@ -1,7 +1,7 @@
 From 1ec904bd0b41de88103d666ad79031a59852811c Mon Sep 17 00:00:00 2001
 From: Phong LE <ple@baylibre.com>
 Date: Fri, 27 Nov 2026 17:36:31 +0100
-Subject: [PATCH 03/15] etnaviv/ml: use native depthwise stride two with
+Subject: [PATCH 03/17] etnaviv/ml: use native depthwise stride two with
  NN_NATIVE_STRIDE_TWO
 
 Use NN_NATIVE_STRIDE_TWO in HWDB and use the WORD20 bit 30 native

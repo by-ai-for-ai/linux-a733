@@ -18,12 +18,14 @@ its on-chip SRAM at boot; without it every NPU job hangs.
 | 0013 | BayLibre, Mesa MR !46899 | Output layout conversion |
 | 0014 | ours | Let TensorFlow Lite run reshapes (fixes the SSD/MobileDet detections) |
 | 0015 | ours | CPU layout conversions staged in cached memory (22 ms -> 3.4 ms on SSD's input) |
+| 0016 | ours | Subgraph inputs transposed straight from the caller's tensor, in L1-sized blocks |
+| 0017 | ours | Additions as plain 1x1 convolutions on this core (MobileDet 67 -> 20 ms) |
 
 How the A733-specific fields were found (from the vendor driver's register capture and on-board
 experiments, no vendor code): [`../../docs/npu.md`](../../docs/npu.md).
 
-Status: preview. Results match the CPU, and the NPU is faster than the 4 CPU cores:
-MobileNetV1 6.0 ms (CPU 27 ms), SSD MobileNet v2 32 ms (CPU 44 ms), SSDLite MobileDet 53 ms (CPU 68 ms).
+Status: preview. Results match the CPU, and the NPU is much faster than the 4 CPU cores:
+MobileNetV1 5.9 ms (CPU 27 ms), SSD MobileNet v2 19 ms (CPU 43 ms), SSDLite MobileDet 17 ms (CPU 68 ms).
 
 ## Frigate
 
@@ -40,5 +42,5 @@ detectors:
   npu:
     type: teflon_tfl
 ```
-Tested 2026-12-02 with one 720x480 camera at 5 fps: detections at about 74 ms per inference.
+Tested 2026-12-02 with one 720x480 camera: about 39 ms per inference inside Frigate, 10 detections/s.
 Check which DRM nodes are the NPU on your system (`ls -l /dev/dri/by-path/`, the `etnaviv` entries).

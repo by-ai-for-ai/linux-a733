@@ -36,15 +36,17 @@ Method:
 | stride 2 | TP reshuffle or first-pixel pooling | native: word 20 bit 30, full-resolution sizes, real output strides | Set on every vendor stride-2 op and no stride-1 op. A numpy reference matched the hardware's even-phase output bit for bit. |
 | image offset | 4 bits | 5 bits (bit 4 in word 18 bits 29/30) | `NN_INIMAGE_OFFSET_BITS=5`; offset 0 with those bits set behaved as −16. |
 
+Additions run as plain 1x1 convolutions over both inputs: Mesa's 1x4 reshape for V8 runs in one-pixel-wide tiles on this core (5 ms for an 80x80x16 addition).
+
 The NPU has no TP engine, so the NHWC↔NCHW layout conversions run on the CPU. Jobs already queued
 must be submitted first. TP-only operations (standalone ReLU/abs/logistic/pad) and planes over
 65535 pixels stay on the CPU.
 
 ## Results (Orange Pi 4 Pro, 2026-12-02)
 
-- MobileNetV1 quant: identical to the CPU on all 1001 outputs, 6.0 ms (CPU, 4 cores: 27 ms);
+- MobileNetV1 quant: identical to the CPU on all 1001 outputs, 5.9 ms (CPU, 4 cores: 27 ms);
   grace_hopper → "military uniform 0.870588".
-- SSD MobileNet v2 (32 ms, CPU 44 ms) and SSDLite MobileDet (53 ms, CPU 68 ms): same detections as the CPU.
+- SSD MobileNet v2 (19 ms, CPU 43 ms) and SSDLite MobileDet (17 ms, CPU 68 ms): same detections as the CPU.
 - Frigate (`teflon_tfl` detector, its default MobileDet model): detects on a live camera.
 - Mesa's Teflon per-layer tests (tolerance 6): 1153 of 1175 pass. 6 more cannot run on the CPU
   reference with random input. Most remaining failures are also expected failures on the i.MX8M Plus.

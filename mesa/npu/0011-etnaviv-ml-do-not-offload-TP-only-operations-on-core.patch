@@ -1,7 +1,7 @@
 From 03bd4454da1d628cfa2283fd5b5acd4071a5bb44 Mon Sep 17 00:00:00 2001
 From: Jacob George <jacob@by-ai-for-ai.com>
 Date: Wed, 2 Dec 2026 16:47:00 -0500
-Subject: [PATCH 11/15] etnaviv/ml: do not offload TP-only operations on cores
+Subject: [PATCH 11/17] etnaviv/ml: do not offload TP-only operations on cores
  without a TP engine
 
 Standalone ReLU, absolute, logistic and pad operations, and strided

@@ -1,7 +1,7 @@
 From fac1bec31e21185b79c1eb90eff3dec4cb09bab6 Mon Sep 17 00:00:00 2001
 From: Jacob George <jacob@by-ai-for-ai.com>
 Date: Wed, 2 Dec 2026 17:05:51 -0500
-Subject: [PATCH 12/15] etnaviv/ml: keep operations with channel planes over 64
+Subject: [PATCH 12/17] etnaviv/ml: keep operations with channel planes over 64
  KiB off slice cores
 
 On cores with NN_CMD_SUPPORT_SLICE the in/out image Y stride fields hold
