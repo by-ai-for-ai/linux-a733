@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: (GPL-2.0+ or MIT)
+/*
+ * Orange Pi Zero 3W (Allwinner A733) - Linux 6.18, bring-up milestone 1.
+ *
+ * Built on the tested Orange Pi 4 Pro tree: same SoC, same AXP8191 PMIC, same SD slot pins (PF0-PF6), same WiFi/BT
+ * module wiring (SDIO PG0-PG5, UART1 PG6-PG9, wlan_regon PM1, bt_rst PM2), same mini-HDMI output.
+ * Every difference below comes from comparing Orange Pi's own 6.6.98 DTBs for the two boards (shipped side by side in
+ * the Zero 3W 1.0.2 image) and from the Zero 3W's live regulator and GPIO dump (edk2-a733
+ * research/boards/orangepi-zero3w). Rule followed: nothing the 4 Pro drives may drive a pin or a rail here unless the
+ * Zero 3W evidence shows the same pin or rail in the same role.
+ *
+ * Off in milestone 1 (each needs its own evidence first):
+ *  - Ethernet (no PHY on this board), PCIe (FPC socket; the vendor DT has no PERST# pin), SPI-NOR (not fitted);
+ *  - the USB-C DisplayPort port's Type-C controller (FUSB302 at r_i2c 0x22) and its VBUS switch PL8. PL8 is the
+ *    port's SOURCE switch, turned on by CC negotiation; driving it blindly could back-feed a PC or charger.
+ */
+
+#include "sun60i-a733-orangepi-4-pro.dts"
+
+/ {
+	model = "Orange Pi Zero 3W";
+	board = "A733", "A733-ORANGEPI-ZERO3W";
+	compatible = "xunlong,orangepi-zero3w", "arm,sun60iw2p1", "allwinner,sun60i-a733";
+
+	/* status LED: PL7, active high (vendor DT + live gpio-359). PB6 is a 40-pin header pin (PWM0_8) here. */
+	leds {
+		led-0 {
+			gpios = <&r_pio PL 7 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+};
+
+/* Fan: pwm0 channel 5 on PD5, powered from dc1sw2 (vendor DT). The 4 Pro's s_pwm0_7 pin PL9 is the FUSB302
+ * interrupt line on this board, so that PWM is switched off below. */
+&fan0 {
+	pwms = <&pwm0 5 25000 0>;
+	fan-supply = <&reg_dc1sw2>;
+};
+
+/* ---- GPIO outputs the 4 Pro drives that are something else on the Zero 3W: keep the regulators as plain
+ * descriptions (no pin). PB7 and PB8 are 40-pin header pins (TWI1 / PWM0_9); PL3 is the UART7 header pin. ---- */
+&reg_usb1_vbus {
+	/delete-property/ gpio;
+	/delete-property/ enable-active-high;
+};
+
+&reg_usb_hub {
+	/delete-property/ gpio;
+	/delete-property/ enable-active-high;
+};
+
+&m5_pcie_slot {
+	/delete-property/ gpio;
+	/delete-property/ enable-active-high;
+};
+
+/* ---- PWM outputs: only the fan's ---- */
+&pio {
+	pwm0_5_pins_active: pwm0@5 {
+		pins = "PD5";
+		function = "pwm0_5";
+		drive-strength = <10>;
+	};
+
+	pwm0_5_pins_sleep: pwm0@6 {
+		pins = "PD5";
+		function = "gpio_in";
+		bias-pull-down;
+	};
+};
+
+&pwm0_5 {
+	pinctrl-names = "active", "sleep";
+	pinctrl-0 = <&pwm0_5_pins_active>;
+	pinctrl-1 = <&pwm0_5_pins_sleep>;
+	status = "okay";
+};
+
+&pwm0_4 {
+	status = "disabled";
+};
+
+&pwm1_6 {
+	status = "disabled";
+};
+
+&pwm1_8 {
+	status = "disabled";
+};
+
+&pwm1_9 {
+	status = "disabled";
+};
+
+&s_pwm0_7 {
+	status = "disabled";
+};
+
+/* ---- not fitted on this board ---- */
+&gmac0 {
+	status = "disabled";
+};
+
+&pcie_rc {
+	/delete-property/ reset-gpios;
+	/delete-property/ wake-gpios;
+	status = "disabled";
+};
+
+&spi0 {
+	status = "disabled";
+};
+
+/* ---- SD card: same PF6 pin, opposite sense to the 4 Pro (vendor DT drops cd-inverted). Milestone 1 polls instead
+ * of trusting either polarity, so a wrong guess cannot lose the root filesystem. ---- */
+&mmc0 {
+	/delete-property/ cd-gpios;
+	/delete-property/ cd-inverted;
+	broken-cd;
+};
+
+/* ---- PMIC: rails that are always-on on the 4 Pro but not on the Zero 3W (vendor DT), or off there ---- */
+&reg_bldo2 {
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_dldo6 {	/* on (2500 mV) under vendor Linux, but not always-on in the vendor Zero 3W DT: leave it to its consumers */
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_eldo2 {
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&reg_dc1sw1 {	/* 4 Pro: Ethernet PHY 3.3 V. Zero 3W: eDP panel power in the vendor DT; no Ethernet. */
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&m3_dc1sw1_3v3 {
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
