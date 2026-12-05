@@ -50,6 +50,14 @@
 	/delete-property/ enable-active-high;
 };
 
+&pio {
+	/delete-property/ gpio-line-names;	/* 4 Pro header names; the Zero 3W header is wired differently */
+};
+
+&r_pio {
+	/delete-property/ gpio-line-names;
+};
+
 &m5_pcie_slot {
 	/delete-property/ gpio;
 	/delete-property/ enable-active-high;
@@ -144,4 +152,143 @@
 &m3_dc1sw1_3v3 {
 	/delete-property/ regulator-always-on;
 	/delete-property/ regulator-boot-on;
+};
+
+/* ---------------- milestone 2: USB-C DisplayPort (RayNeo glasses) ----------------
+ * The full-function USB-C port: FUSB302-compatible CC controller (HUSB311) on r_i2c1 (PL12/PL13) at 0x22, interrupt PL9;
+ * port VBUS switch PL8 (active high); Allwinner phy-switcher steering combo-phy0 lanes between DP and USB3.
+ * Facts from Orange Pi's Zero 3W 6.6.98 DT and the live board (gpio-360 = PL8 = usb0-vbus, consumer 14-0022 only).
+ *
+ * PL8 gets its OWN regulator, used only by the Type-C driver (TCPM). It enables VBUS only when it has negotiated the
+ * source role with a sink attached (the glasses), never at boot. reg_usb0_vbus stays pin-less: the EHCI/OHCI nodes use it
+ * as drvvbus-supply and would otherwise switch PL8 on at probe. USB controller stays host-only (no role switch) in this
+ * milestone. */
+/ {
+	reg_typec_vbus: typec-vbus {
+		compatible = "regulator-fixed";
+		regulator-name = "typec-vbus";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-enable-ramp-delay = <1000>;
+		gpio = <&r_pio PL 8 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	phy_switcher: phy-switcher {
+		compatible = "allwinner,sunxi-phy-switcher";
+		phys = <&combo0_dp>, <&combo0_usb>;
+		phy-names = "dp-phy", "usb-phy";
+		svid = <0xff01>;
+		dp_configure_delay = <50>;
+		mode-switch;
+		orientation-switch;
+		status = "okay";
+
+		port {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			switcher_hs: endpoint@0 {
+				reg = <0>;
+				remote-endpoint = <&typec_con_hs>;
+			};
+
+			switcher_ss: endpoint@1 {
+				reg = <1>;
+				remote-endpoint = <&typec_con_ss>;
+			};
+		};
+	};
+};
+
+&r_pio {
+	husb311_int_pin: husb311-int@0 {
+		pins = "PL9";
+		function = "gpio_in";
+		bias-pull-up;
+	};
+};
+
+&r_i2c1 {
+	clock-frequency = <400000>;
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&s_twi1_pins_default>;
+	pinctrl-1 = <&s_twi1_pins_sleep>;
+	status = "okay";
+
+	typec: typec@22 {
+		compatible = "fcs,fusb302";
+		reg = <0x22>;
+		interrupt-parent = <&r_pio>;
+		interrupts = <0 9 IRQ_TYPE_LEVEL_LOW>;	/* PL9 */
+		pinctrl-names = "default";
+		pinctrl-0 = <&husb311_int_pin>;
+		vbus-supply = <&reg_typec_vbus>;
+		status = "okay";
+
+		connector {
+			compatible = "usb-c-connector";
+			label = "USB-C";
+			data-role = "dual";
+			power-role = "dual";
+			try-power-role = "sink";
+			op-sink-microwatt = <1000000>;
+			typec-power-opmode = "default";
+			/* PDOs as Orange Pi ships them for this board */
+			sink-pdos = <0x22019032 0x864190c8>;
+			source-pdos = <0x22019032 0x86419078>;
+
+			/* Mainline binding: a "displayport" child, svid as a 16-bit value (the vendor 6.6 format, a 32-bit svid
+			 * in altmode@0, reads as 0 here and no port alt mode is registered). vdo = DP source (DFP_D),
+			 * DP signalling, receptacle, pin assignments C/D/E: the binding's own example value. */
+			altmodes {
+				displayport {
+					svid = /bits/ 16 <0xff01>;
+					vdo = <0x00001c46>;
+				};
+			};
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+					typec_con_hs: endpoint {
+						remote-endpoint = <&switcher_hs>;
+					};
+				};
+
+				port@1 {
+					reg = <1>;
+					typec_con_ss: endpoint {
+						remote-endpoint = <&switcher_ss>;
+					};
+				};
+			};
+		};
+	};
+};
+
+&serdes {
+	udp-disable = <1>;
+};
+
+&combophy0 {
+	lane_invert = <1 1 1 1>;	/* Zero 3W board routing (vendor DT); the 4 Pro has <0 0 0 0> */
+	lane_remap = <0 1 2 3>;
+	typec_remap = <0 1 2 3>;
+};
+
+/* DP output: external DisplayPort sink (no panel), modes capped as Orange Pi ships it (no 4K, 60 Hz max). */
+&edp0 {
+	compatible = "allwinner,drm-dp";
+	vdd-edp-supply = <&reg_dcdc2>;
+	extcon = <&serdes>;
+	edp_colordepth = <8>;
+	edp_color_fmt = <0>;
+	fps_limit_60 = <1>;
+	blacklist_modes = "4096x2160@60", "4096x2160@59", "4096x2160@50", "4096x2160@49", "4096x2160@30",
+			  "4096x2160@29", "3840x2160@60", "3840x2160@59", "3840x2160@50", "3840x2160@49";
+	status = "okay";
 };
