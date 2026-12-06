@@ -1,5 +1,6 @@
 #!/bin/bash
-# build.sh - build Linux 6.18 for the Orange Pi 4 Pro (Allwinner A733) from pinned, verified sources.
+# build.sh - build Linux 6.18 for Allwinner A733 boards (Orange Pi 4 Pro, Orange Pi Zero 3W, Radxa Cubie A7A)
+#            from pinned, verified sources.
 #
 #   [JOBS=n] ./build.sh   cross-builds on x86-64 (needs gcc-aarch64-linux-gnu) or natively on arm64
 #
@@ -45,6 +46,10 @@ if [ ! -d allwinner-bsp ]; then
 fi
 cmp -s "$HERE/dts/sun60i-a733-orangepi-4-pro.dts" allwinner-bsp/configs/linux-6.18/sun60i-a733-orangepi-4-pro.dts || {
   echo "dts/ and patches/ disagree: regenerate one from the other"; exit 1; }
+# Board files kept as plain DTS (not patches): Orange Pi Zero 3W (includes the 4 Pro file) and Radxa Cubie A7A (the
+# upstream board file plus our clock/model overrides).
+BOARD_DTS="sun60i-a733-orangepi-zero3w.dts sun60i-a733-cubie-a7a-bya.dts"
+for d in $BOARD_DTS; do cp "$HERE/dts/$d" allwinner-bsp/configs/linux-6.18/; done
 # Allwinner's SDK generates this header; the drivers only need the version string.
 printf '#ifndef __SUNXI_AUTOGEN_H__\n#define __SUNXI_AUTOGEN_H__\n#define AW_BSP_VERSION "allwinner-bsp-%s"\n#endif\n' \
   "$(git -C allwinner-bsp rev-parse --short HEAD)" > allwinner-bsp/include/sunxi-autogen.h
@@ -54,10 +59,13 @@ K=$W/linux-$KVER
 if [ ! -e "$K/bsp" ]; then
   ln -s ../allwinner-bsp "$K/bsp"
   for p in "$K"/bsp/patches/*.patch; do (cd "$K" && patch -s -p1 < "$p"); done
-  cp "$K"/bsp/configs/linux-6.18/*.dts* "$K"/arch/arm64/boot/dts/allwinner/
-  grep -q orangepi-4-pro "$K"/arch/arm64/boot/dts/allwinner/Makefile || \
-    echo 'dtb-$(CONFIG_ARCH_SUNXI) += sun60i-a733-orangepi-4-pro.dtb' >> "$K"/arch/arm64/boot/dts/allwinner/Makefile
 fi
+cp "$K"/bsp/configs/linux-6.18/*.dts* "$K"/arch/arm64/boot/dts/allwinner/
+BOARDS="sun60i-a733-orangepi-4-pro sun60i-a733-orangepi-zero3w sun60i-a733-cubie-a7a-bya"
+for b in $BOARDS; do
+  grep -q "+= $b.dtb" "$K"/arch/arm64/boot/dts/allwinner/Makefile || \
+    echo "dtb-\$(CONFIG_ARCH_SUNXI) += $b.dtb" >> "$K"/arch/arm64/boot/dts/allwinner/Makefile
+done
 
 echo "== 4. build"
 mkdir -p out
@@ -85,5 +93,6 @@ AICFW=CONFIG_AIC_FW_PATH=/usr/lib/firmware/aic8800d80
   INSTALL_MOD_DIR=updates/aic8800 modules_install
 echo
 echo "Built $KREL"
-ls -l out/arch/arm64/boot/Image out/arch/arm64/boot/dts/allwinner/sun60i-a733-orangepi-4-pro.dtb
+ls -l out/arch/arm64/boot/Image
+for b in $BOARDS; do ls -l out/arch/arm64/boot/dts/allwinner/$b.dtb; done
 echo "modules: $W/modules/lib/modules/$KREL"
