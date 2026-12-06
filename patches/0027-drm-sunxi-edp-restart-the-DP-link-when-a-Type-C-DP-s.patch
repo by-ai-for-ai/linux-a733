@@ -1,0 +1,51 @@
+From 9baf14210851a38750d858662d46f5cd19541c21 Mon Sep 17 00:00:00 2001
+From: Jacob George <jacob@by-ai-for-ai.com>
+Date: Sun, 6 Dec 2026 15:31:47 -0500
+Subject: [PATCH] drm/sunxi: edp: restart the DP link when a Type-C DP sink is
+ replugged
+
+On a Type-C DisplayPort replug, plugout stops the link (edp_hw_link_stop)
+but the encoder stays enabled. Userspace sees the same connector and mode
+come back and does not modeset, so nothing trains the link again and the
+sink stays black until a manual mode change (xrandr --off/--auto).
+
+When the output is still enabled on plugin, run the output's enable path
+again, which trains the link and restarts the stream.
+
+Seen on the Orange Pi Zero 3W with RayNeo AR glasses: unplug/replug left the
+glasses black; DP controller 0x80c = 0x4 and TCON4 status bit 28 set until
+a modeset.
+
+Assisted-by: Claude Opus 5.5 (Anthropic)
+---
+ drivers/drm/sunxi_drm_edp.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/drivers/drm/sunxi_drm_edp.c b/drivers/drm/sunxi_drm_edp.c
+index 5ca0e14d..8adfa348 100644
+--- a/drivers/drm/sunxi_drm_edp.c
++++ b/drivers/drm/sunxi_drm_edp.c
+@@ -477,6 +477,20 @@ static void edp_hotplugin_proc(struct sunxi_drm_edp *drm_edp)
+ 	if (desc->plugin)
+ 		desc->plugin(drm_edp);
+ 
++	/*
++	 * Type-C DP replug: plugout stopped the link (edp_hw_link_stop) but the
++	 * encoder stayed enabled. Userspace sees the same connector and mode come
++	 * back and does not modeset, so nothing would train the link again and
++	 * the sink stays black. Restart the link the way an enable does.
++	 */
++	if (drm_edp->is_enabled && !drm_edp->sw_enable &&
++	    desc->connector_type == DRM_MODE_CONNECTOR_DisplayPort && desc->enable) {
++		if (desc->enable(drm_edp))
++			EDP_ERR("link restart after replug failed\n");
++		else
++			EDP_INFO("link restarted after replug\n");
++	}
++
+ 	drm_kms_helper_hotplug_event(drm_edp->sdrm.drm_dev);
+ }
+ 
+-- 
+2.43.0
+
