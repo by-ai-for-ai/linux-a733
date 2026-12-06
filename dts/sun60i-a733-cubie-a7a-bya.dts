@@ -9,6 +9,10 @@
  */
 #include "sun60i-a733-cubie-a7a.dts"
 
+/ {
+	model = "Radxa Cubie A7A";	/* upstream says "sun60iw2"; tools and logs show this name */
+};
+
 /*
  * NPU core clock. The upstream file assigns none, so the core runs at whatever pll-npu comes up at (840 MHz on this
  * board). Radxa's own OPP table (same as Orange Pi's) needs 880 mV for 852 MHz in speed bins vf0202-vf0204, but
