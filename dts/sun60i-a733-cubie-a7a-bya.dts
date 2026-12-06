@@ -20,3 +20,16 @@
 	assigned-clocks = <&ccu CLK_NPU>;
 	assigned-clock-rates = <492000000>;
 };
+
+/*
+ * GPU core clock: same gap as the NPU. The upstream file assigns none, so gpu0 ran at pll-gpu's 840 MHz while
+ * gpu-supply (dcdc4) stays at the firmware's 800 mV (measured 2026-12-06; the powervr driver never changes the voltage).
+ * The vendor table runs 400/600 MHz at 800 mV in every bin, 800 MHz needs 840 mV and 1008 MHz 960 mV. Hold 600 MHz from
+ * pll-peri0-600m, exactly as the Orange Pi 4 Pro file does (CLK_GPU0 is CLK_SET_RATE_NO_REPARENT: the parent must be
+ * named, or asking for 600 MHz divides pll-gpu down to 420 MHz).
+ */
+&gpu {
+	assigned-clocks = <&ccu CLK_GPU0>;
+	assigned-clock-parents = <&ccu CLK_PLL_PERI0_600M>;
+	assigned-clock-rates = <600000000>;
+};
