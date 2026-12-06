@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: (GPL-2.0+ or MIT)
+/*
+ * Radxa Cubie A7A (Allwinner A733) - Linux 6.18, as booted by edk2-a733.
+ *
+ * The board file itself is alexcaoys/allwinner-bsp sun60i-a733-cubie-a7a.dts (ported from Radxa's BSP), used unchanged:
+ * vetted 2026-12-06 against the A7A's EDK2 PMIC hand-off (every always-on rail is on at hand-off, no pinned voltages
+ * besides rtcldo) and against the pins Radxa's own Linux drives (PCIe PE11/PE13/PE12, VBUS PL2/PM5, WiFi PM0/PM1,
+ * LEDs PJ26/PJ27, PHY reset PH16, eeprom-wp PC7, SD CD PF6). This file only adds what we need on top.
+ */
+#include "sun60i-a733-cubie-a7a.dts"
+
+/*
+ * NPU core clock. The upstream file assigns none, so the core runs at whatever pll-npu comes up at (840 MHz on this
+ * board). Radxa's own OPP table (same as Orange Pi's) needs 880 mV for 852 MHz in speed bins vf0202-vf0204, but
+ * npu-supply (dcdc2, shared with hdmi0) stays at the firmware's 800 mV - etnaviv has no regulator/OPP code. 492 MHz is
+ * 800 mV in every bin, so hold it there, as on the Orange Pi 4 Pro. MobileNetV1 is memory-bound here anyway
+ * (5.2 ms at 840 MHz).
+ */
+&npu {
+	assigned-clocks = <&ccu CLK_NPU>;
+	assigned-clock-rates = <492000000>;
+};
