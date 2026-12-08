@@ -1,0 +1,42 @@
+From 7039d95d499791c697d2414a20113c58e638bbe7 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 8 Dec 2026 12:20:45 -0500
+Subject: [PATCH] A733 boards: USB storage built in (boot 6.18 with the root
+ filesystem on a USB drive, no initramfs)
+
+CONFIG_USB_STORAGE=y, CONFIG_USB_UAS=y. The edk2-a733 GRUB entries load no
+initramfs, so with usb-storage/uas as modules the kernel waited forever for
+root=PARTUUID on a USB drive. Needed by the firmware's "Install an OS" to a USB
+drive. The host controllers (EHCI/OHCI/xHCI platform), the USB PHY, SCSI and
+sd_mod were already built in.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/linux-6.18/defconfig | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/configs/linux-6.18/defconfig b/configs/linux-6.18/defconfig
+index 6be6d72c..3efb8b4b 100644
+--- a/configs/linux-6.18/defconfig
++++ b/configs/linux-6.18/defconfig
+@@ -818,7 +818,7 @@ CONFIG_USB_OHCI_HCD=y
+ CONFIG_USB_OHCI_HCD_PLATFORM=y
+ CONFIG_USB_ACM=m
+ CONFIG_USB_PRINTER=m
+-CONFIG_USB_STORAGE=m
++CONFIG_USB_STORAGE=y
+ CONFIG_USB_STORAGE_REALTEK=m
+ CONFIG_USB_STORAGE_DATAFAB=m
+ CONFIG_USB_STORAGE_FREECOM=m
+@@ -832,7 +832,7 @@ CONFIG_USB_STORAGE_ONETOUCH=m
+ CONFIG_USB_STORAGE_KARMA=m
+ CONFIG_USB_STORAGE_CYPRESS_ATACB=m
+ CONFIG_USB_STORAGE_ENE_UB6250=m
+-CONFIG_USB_UAS=m
++CONFIG_USB_UAS=y
+ CONFIG_USBIP_CORE=m
+ CONFIG_USBIP_VHCI_HCD=m
+ CONFIG_USBIP_HOST=m
+-- 
+2.43.0
+
