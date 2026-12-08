@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Orange Pi Zero 3W + PiSugar Whisplay HAT (V2 only: V1's button carries 5 V).
+ *
+ * The plain Zero 3W tree plus the HAT's buses on the 40-pin header:
+ *   TWI0  pins 3/5   PB2/PB3            codec (ES8389 @0x10 on V2, WM8960 @0x1a on V1), HAT EEPROM @0x50
+ *   SPI3  pins 19/21/23/24  PE2/PE3/PE1/PE0 (MOSI/MISO/SCLK/CS0)  LCD, as /dev/spidev3.0
+ *   I2S0  pins 12/35/38/40  PB5/PB6/PB8/PB7 (BCLK/LRCK/DIN/DOUT)  audio; PB4 (MCLK, pin 7) is NOT claimed:
+ *         the LCD uses pin 7 as its reset line.
+ * Sound card nodes follow PiSugar's whisplay-soundcard-orangepi-zero3w overlay (github.com/PiSugar/whisplay) for
+ * their unified driver (snd-soc-whisplay-soundcard, GPL-2.0). Pin functions and SPI/TWI settings are register facts
+ * from the A733 pin table and the vendor Zero 3W device tree.
+ *
+ * Kept as a separate DTB: these buses take header pins away from GPIO use.
+ */
+
+#include "sun60i-a733-orangepi-zero3w.dts"
+
+/ {
+	model = "Orange Pi Zero 3W";
+
+	es8389_mclk: es8389-mclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <12288000>;
+		clock-output-names = "es8389-mclk";
+	};
+
+	es8389_vddd: es8389-vddd {
+		compatible = "regulator-fixed";
+		regulator-name = "es8389-vddd";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-boot-on;
+		regulator-always-on;
+	};
+
+	es8389_vdda: es8389-vdda {
+		compatible = "regulator-fixed";
+		regulator-name = "es8389-vdda";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-boot-on;
+		regulator-always-on;
+	};
+
+	whisplay_sound: whisplay-sound {
+		compatible = "pisugar,whisplay-soundcard";
+		i2s-controller = <&i2s0_plat>;
+		whisplay,es8389-codec = <&codec_es8389>;
+		whisplay,es8389-sysclk = <12288000>;
+		whisplay,es8389-mclk-fs = <256>;
+		whisplay,wm8960-codec = <&codec_wm8960>;
+		whisplay,wm8960-sysclk = <12288000>;
+		whisplay,wm8960-mclk-fs = <256>;
+		whisplay,wm8960-bound-detect;
+		whisplay,sunxi-a733-i2s;
+		whisplay,force-48k;
+		whisplay,no-continuous-clock;
+		status = "okay";
+	};
+};
+
+&pio {
+	twi0_header_pins: twi0-header@0 {
+		pins = "PB2", "PB3";
+		function = "twi0";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	twi0_header_sleep: twi0-header@1 {
+		pins = "PB2", "PB3";
+		function = "gpio_in";
+	};
+
+	spi3_header_pins: spi3-header@0 {
+		pins = "PE0", "PE1", "PE2", "PE3";	/* CS0, SCLK, MOSI, MISO */
+		function = "spi3";
+		allwinner,drive = <1>;
+	};
+
+	spi3_header_sleep: spi3-header@1 {
+		pins = "PE0", "PE1", "PE2", "PE3";
+		function = "gpio_in";
+	};
+
+	whisplay_i2s0_bclk: whisplay-i2s0-bclk {
+		pins = "PB5";
+		function = "i2s0_bclk";
+		allwinner,drive = <1>;
+		bias-disable;
+	};
+
+	whisplay_i2s0_lrck: whisplay-i2s0-lrck {
+		pins = "PB6";
+		function = "i2s0_lrck";
+		allwinner,drive = <1>;
+		bias-disable;
+	};
+
+	whisplay_i2s0_din: whisplay-i2s0-din {
+		pins = "PB8";
+		function = "i2s0_din0";
+		allwinner,drive = <1>;
+		bias-pull-down;
+	};
+
+	whisplay_i2s0_dout: whisplay-i2s0-dout {
+		pins = "PB7";
+		function = "i2s0_dout0";
+		allwinner,drive = <1>;
+		bias-pull-down;
+	};
+
+	whisplay_i2s0_sleep: whisplay-i2s0-sleep {
+		pins = "PB5", "PB6", "PB8", "PB7";
+		function = "io_disabled";
+		allwinner,drive = <1>;
+		bias-disable;
+	};
+};
+
+&i2c0 {
+	clock-frequency = <100000>;
+	pinctrl-0 = <&twi0_header_pins>;
+	pinctrl-1 = <&twi0_header_sleep>;
+	pinctrl-names = "default", "sleep";
+	status = "okay";
+
+	/delete-node/ eeprom@50;	/* the 4 Pro's board EEPROM; on the Zero 3W header 0x50 is the HAT's ID EEPROM (read by i2c-dev) */
+
+	codec_es8389: whisplay@10 {
+		compatible = "pisugar,whisplay";
+		reg = <0x10>;
+		#sound-dai-cells = <0>;
+		clocks = <&es8389_mclk>;
+		clock-names = "mclk";
+		vddd-supply = <&es8389_vddd>;
+		vdda-supply = <&es8389_vdda>;
+		everest,mclk-src = /bits/ 8 <0x40>;
+		whisplay,a733-i2c-retry;
+		status = "okay";
+	};
+
+	codec_wm8960: wm8960@1a {
+		compatible = "wlf,wm8960";
+		reg = <0x1a>;
+		#sound-dai-cells = <0>;
+		wlf,shared-lrclk;
+		status = "okay";
+	};
+};
+
+&spi3 {
+	pinctrl-0 = <&spi3_header_pins>;
+	pinctrl-1 = <&spi3_header_sleep>;
+	pinctrl-names = "default", "sleep";
+	sunxi,spi-bus-mode = <SUNXI_SPI_BUS_MASTER>;
+	sunxi,spi-cs-mode = <0>;
+	sunxi,spi-num-cs = <1>;
+	status = "okay";
+
+	spidev@0 {
+		compatible = "rohm,dh2228fv";	/* a spidev-listed compatible, as the vendor tree uses */
+		reg = <0>;
+		spi-max-frequency = <48000000>;	/* PiSugar's LCD runtime asks for 48 MHz */
+		spi-rx-bus-width = <1>;
+		spi-tx-bus-width = <1>;
+	};
+};
+
+&i2s0_plat {
+	tdm-num = <0>;
+	tx-pin = <0>;
+	rx-pin = <0>;
+	tx-hub-en;
+	rx-sync-en;
+	pinctrl-used;
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&whisplay_i2s0_bclk &whisplay_i2s0_lrck &whisplay_i2s0_din &whisplay_i2s0_dout>;
+	pinctrl-1 = <&whisplay_i2s0_sleep>;
+	status = "okay";
+};
+
+&i2s0_mach {
+	status = "disabled";	/* the Whisplay driver is the machine driver */
+};
