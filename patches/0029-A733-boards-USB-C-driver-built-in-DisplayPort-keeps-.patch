@@ -1,0 +1,84 @@
+From 1aa8a0d7f1f82b79160f816b5984d4d2622b904f Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Wed, 9 Dec 2026 10:01:04 -0500
+Subject: [PATCH] A733 boards: USB-C driver built in; DisplayPort keeps USB 3
+ (pin assignment D)
+
+CONFIG_TYPEC_FUSB302=y: the FUSB302/HUSB311 Type-C driver resets its port when it probes. As a module it
+loaded ~7-10 s into boot, after the root file system was mounted, and a root drive on the USB-C port (or on
+a hub there) disappeared. Built in, the reset happens during initcalls, before rootwait finds the drive.
+
+patches/0110: the DisplayPort alt mode driver prefers pin assignment D (two DP lanes + USB 3) when the
+partner supports it, so USB-C docks with a video output keep their USB 3 side.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/linux-6.18/defconfig                  |  2 +-
+ ...10-usb-typec-displayport-prefer-usb3.patch | 42 +++++++++++++++++++
+ 2 files changed, 43 insertions(+), 1 deletion(-)
+ create mode 100644 patches/0110-usb-typec-displayport-prefer-usb3.patch
+
+diff --git a/configs/linux-6.18/defconfig b/configs/linux-6.18/defconfig
+index 3efb8b4b..525b2db2 100644
+--- a/configs/linux-6.18/defconfig
++++ b/configs/linux-6.18/defconfig
+@@ -927,7 +927,7 @@ CONFIG_TYPEC=y
+ CONFIG_TYPEC_TCPM=y
+ CONFIG_TYPEC_TCPCI=y
+ CONFIG_TYPEC_RT1711H=y
+-CONFIG_TYPEC_FUSB302=m
++CONFIG_TYPEC_FUSB302=y
+ CONFIG_TYPEC_UCSI=m
+ CONFIG_UCSI_CCG=m
+ CONFIG_UCSI_PMIC_GLINK=m
+diff --git a/patches/0110-usb-typec-displayport-prefer-usb3.patch b/patches/0110-usb-typec-displayport-prefer-usb3.patch
+new file mode 100644
+index 00000000..a008518a
+--- /dev/null
++++ b/patches/0110-usb-typec-displayport-prefer-usb3.patch
+@@ -0,0 +1,42 @@
++From: by-ai-for-ai <jacob@by-ai-for-ai.com>
++Subject: [PATCH] usb: typec: displayport: prefer pin assignment D (DP + USB 3) on A733 boards
++
++On the Orange Pi Zero 3W / Zero 4 the full-function USB-C port is the board's only USB 3 port. With a USB-C dock
++that also offers DisplayPort (seen: VIA Labs 2109:0103 PD hub), the DP alt mode driver picks pin assignment C, gives
++all four lanes to DisplayPort, and the hub's USB 3 side drops off the bus: a root file system on a USB drive behind it
++was lost a second into boot. Add prefer_usb3 (default Y): pick a multi-function assignment (D) whenever the partner
++supports one, as the code already does when the partner asks for it. The sunxi DP controller drives two lanes anyway.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++--- a/drivers/usb/typec/altmodes/displayport.c	2026-12-09 09:59:14.542967978 -0500
+++++ b/drivers/usb/typec/altmodes/displayport.c	2026-12-09 09:59:14.543509827 -0500
++@@ -17,6 +17,17 @@
++ #include <drm/drm_connector.h>
++ #include "displayport.h"
++ 
+++/*
+++ * A733 boards (Orange Pi Zero 3W / Zero 4): the full-function USB-C port is the board's only USB 3 port. With a USB-C
+++ * dock or hub that also offers DisplayPort, pin assignment C gives all four lanes to DisplayPort and the hub's USB 3
+++ * side drops off the bus (seen with a VIA Labs PD hub: a root file system on a USB drive behind it was lost at boot).
+++ * Pin assignment D keeps USB 3 next to two DisplayPort lanes, which is also all the sunxi DP controller drives here.
+++ */
+++static bool prefer_usb3 = true;
+++module_param(prefer_usb3, bool, 0644);
+++MODULE_PARM_DESC(prefer_usb3, "Use pin assignment D (DisplayPort + USB 3) when the partner supports it, "
+++		 "even if it does not ask for it (default: Y)");
+++
++ #define DP_HEADER(_dp, ver, cmd)	(VDO((_dp)->alt->svid, 1, ver, cmd)	\
++ 					 | VDO_OPOS(USB_TYPEC_DP_MODE))
++ 
++@@ -135,8 +146,8 @@
++ 
++ 	/* Determining the initial pin assignment. */
++ 	if (!DP_CONF_GET_PIN_ASSIGN(dp->data.conf)) {
++-		/* Is USB together with DP preferred */
++-		if (dp->data.status & DP_STATUS_PREFER_MULTI_FUNC &&
+++		/* Is USB together with DP preferred (by the partner, or by prefer_usb3) */
+++		if ((dp->data.status & DP_STATUS_PREFER_MULTI_FUNC || prefer_usb3) &&
++ 		    pin_assign & DP_PIN_ASSIGN_MULTI_FUNC_MASK)
++ 			pin_assign &= DP_PIN_ASSIGN_MULTI_FUNC_MASK;
++ 		else if (pin_assign & DP_PIN_ASSIGN_DP_ONLY_MASK) {
+-- 
+2.43.0
+
