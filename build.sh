@@ -48,7 +48,7 @@ cmp -s "$HERE/dts/sun60i-a733-orangepi-4-pro.dts" allwinner-bsp/configs/linux-6.
   echo "dts/ and patches/ disagree: regenerate one from the other"; exit 1; }
 # Board files kept as plain DTS (not patches): Orange Pi Zero 3W (includes the 4 Pro file) and Radxa Cubie A7A (the
 # upstream board file plus our clock/model overrides).
-BOARD_DTS="sun60i-a733-orangepi-zero3w.dts sun60i-a733-orangepi-zero3w-whisplay.dts sun60i-a733-cubie-a7a-bya.dts"
+BOARD_DTS="sun60i-a733-orangepi-zero3w.dts sun60i-a733-orangepi-zero3w-whisplay.dts sun60i-a733-orangepi-zero4.dts sun60i-a733-cubie-a7a-bya.dts"
 for d in $BOARD_DTS; do cp "$HERE/dts/$d" allwinner-bsp/configs/linux-6.18/; done
 # Allwinner's SDK generates this header; the drivers only need the version string.
 printf '#ifndef __SUNXI_AUTOGEN_H__\n#define __SUNXI_AUTOGEN_H__\n#define AW_BSP_VERSION "allwinner-bsp-%s"\n#endif\n' \
@@ -61,7 +61,7 @@ if [ ! -e "$K/bsp" ]; then
   for p in "$K"/bsp/patches/*.patch; do (cd "$K" && patch -s -p1 < "$p"); done
 fi
 cp "$K"/bsp/configs/linux-6.18/*.dts* "$K"/arch/arm64/boot/dts/allwinner/
-BOARDS="sun60i-a733-orangepi-4-pro sun60i-a733-orangepi-zero3w sun60i-a733-orangepi-zero3w-whisplay sun60i-a733-cubie-a7a-bya"
+BOARDS="sun60i-a733-orangepi-4-pro sun60i-a733-orangepi-zero3w sun60i-a733-orangepi-zero3w-whisplay sun60i-a733-orangepi-zero4 sun60i-a733-cubie-a7a-bya"
 for b in $BOARDS; do
   grep -q "+= $b.dtb" "$K"/arch/arm64/boot/dts/allwinner/Makefile || \
     echo "dtb-\$(CONFIG_ARCH_SUNXI) += $b.dtb" >> "$K"/arch/arm64/boot/dts/allwinner/Makefile

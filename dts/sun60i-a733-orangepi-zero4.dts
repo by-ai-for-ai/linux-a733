@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: (GPL-2.0+ or MIT)
+/*
+ * Orange Pi Zero 4 (Allwinner A733) - Linux 6.18.
+ *
+ * Orange Pi's own 6.6.98 device trees for the Zero 4 (Ubuntu image 1.0.0) and the Zero 3W (image 1.0.2), compared
+ * node by node and property by property, differ in three board places only:
+ *  - Ethernet: gmac0 + Motorcomm YT8531 is "okay" on the Zero 4 (not fitted on the Zero 3W);
+ *  - the fan PWM: pwm0 channel 6 on PD6 (Zero 3W: channel 5 on PD5);
+ *  - the IR receiver: PL6 (Zero 3W: PL4).
+ * Every other difference is Orange Pi BSP churn between the two images (clock lists, OPP tables). So this tree is the
+ * Zero 3W tree plus those three. The live board under Orange Pi's Linux (2026-12-09) confirms the Ethernet facts:
+ * YT8531 (id 0x4f51e91b) at MDIO address 1, gigabit link, glue 0x00011145 (RGMII, transmit clock from the PHY),
+ * PHY 3.3 V = axp8191-dc1sw1 and MAC I/O 3.3 V = dc1sw2, both on; PH16 (the PHY reset pin on other boards) unclaimed.
+ *
+ * The Ethernet settings come from the Orange Pi 4 Pro tree, which the Zero 3W tree includes: rgmii-id, aw,rgmii-clk-ext,
+ * YT8531 clock out 125 MHz, tx-delay 12 / rx-delay 10, dc1sw1/dc1sw2 supplies, no PHY reset. These are the values
+ * Orange Pi uses on the Zero 4 as well.
+ *
+ * Off for now (each needs its own test first): the IR receiver, the 16-pin PCIe/USB 3 FPC.
+ */
+
+#include "sun60i-a733-orangepi-zero3w.dts"
+
+/ {
+	model = "Orange Pi Zero 4";
+	board = "A733", "A733-ORANGEPI-ZERO4";
+	compatible = "xunlong,orangepi-zero4", "arm,sun60iw2p1", "allwinner,sun60i-a733";
+};
+
+/* ---- Ethernet: fitted on the Zero 4 ---- */
+&gmac0 {
+	status = "okay";
+};
+
+/* The PHY's 3.3 V rail stays on, as in Orange Pi's tree (regulator-boot-on + always-on on dc1sw1) and on the 4 Pro.
+ * The Zero 3W tree switches these off because dc1sw1 feeds nothing there. */
+&reg_dc1sw1 {
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+&m3_dc1sw1_3v3 {
+	regulator-always-on;
+	regulator-boot-on;
+};
+
+/* ---- Fan: pwm0 channel 6 on PD6 (vendor DT), supply dc1sw2 as on the Zero 3W ---- */
+&fan0 {
+	pwms = <&pwm0 6 25000 0>;
+};
+
+&pio {
+	pwm0_6_pins_active: pwm0@7 {
+		pins = "PD6";
+		function = "pwm0_6";
+		drive-strength = <10>;
+	};
+
+	pwm0_6_pins_sleep: pwm0@8 {
+		pins = "PD6";
+		function = "gpio_in";
+		bias-pull-down;
+	};
+};
+
+&pwm0_5 {
+	status = "disabled";
+};
+
+&pwm0_6 {
+	pinctrl-names = "active", "sleep";
+	pinctrl-0 = <&pwm0_6_pins_active>;
+	pinctrl-1 = <&pwm0_6_pins_sleep>;
+	status = "okay";
+};
