@@ -50,4 +50,11 @@
 	/delete-property/ sd-uhs-ddr50;
 	/delete-property/ sd-uhs-sdr104;
 	no-1-8-v;
+	/*
+	 * 50 MHz high speed, as on the Orange Pi boards: without a parent the SMHC0 clock stays on the 24 MHz crystal
+	 * and the card runs at 12 MHz (measured 5.8 MB/s). From the 400 MHz peripheral PLL tap it reaches 50 MHz.
+	 */
+	assigned-clocks = <&ccu CLK_SMHC0>;
+	assigned-clock-parents = <&ccu CLK_PLL_PERI0_400M>;
+	max-frequency = <50000000>;
 };
