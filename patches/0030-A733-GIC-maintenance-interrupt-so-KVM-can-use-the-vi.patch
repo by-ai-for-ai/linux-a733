@@ -1,0 +1,41 @@
+From 1379657b769236b43d495747023cb408285182ba Mon Sep 17 00:00:00 2001
+From: Jacob George <jacob@by-ai-for-ai.com>
+Date: Fri, 11 Dec 2026 02:07:22 -0500
+Subject: [PATCH] A733: GIC maintenance interrupt, so KVM can use the virtual
+ GIC
+
+The GICv3 node had no interrupts property, so Linux never learned the
+virtual GIC maintenance interrupt (PPI 9 on the Cortex-A76/A55 CPU
+interface). KVM then came up without an in-kernel interrupt controller and
+QEMU refused every real VM: "KVM with kernel-irqchip=off does not support
+GICv3 emulation".
+
+With it (Orange Pi Zero 4, firmware entering Linux at EL2):
+  kvm [1]: GIC system register CPU interface enabled
+  kvm [1]: vgic interrupt IRQ18
+  kvm [1]: VHE mode initialized successfully
+and QEMU/KVM boots Alpine Linux 3.25 (virt, 2 vCPUs on the A76 cores) to its
+login prompt in 14 s.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/linux-6.18/sun60iw2p1.dtsi | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/configs/linux-6.18/sun60iw2p1.dtsi b/configs/linux-6.18/sun60iw2p1.dtsi
+index 20538316..2a7f8cc4 100644
+--- a/configs/linux-6.18/sun60iw2p1.dtsi
++++ b/configs/linux-6.18/sun60iw2p1.dtsi
+@@ -353,6 +353,9 @@
+ 		#address-cells = <0>;
+ 		interrupt-controller;
+ 		interrupt-parent = <&gic>;
++		/* GICv3 maintenance interrupt (PPI 9 on the Cortex-A76/A55 CPU interface): without it KVM cannot use the
++		 * in-kernel virtual GIC, so VMs with an interrupt controller fail ("kernel-irqchip=off ... GICv3"). */
++		interrupts = <GIC_PPI 9 IRQ_TYPE_LEVEL_HIGH>;
+ 
+ 		ppi-partitions {
+ 			ppi_partition0: interrupt-partition-0 {
+-- 
+2.43.0
+
