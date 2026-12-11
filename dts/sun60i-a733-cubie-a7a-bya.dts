@@ -37,3 +37,17 @@
 	assigned-clock-parents = <&ccu CLK_PLL_PERI0_600M>;
 	assigned-clock-rates = <600000000>;
 };
+
+/*
+ * SD slot: 3.3 V signalling only, as on the Orange Pi boards. The upstream file offers the UHS modes with cldo5 as a
+ * switching signal supply. With a UHS card that the switch to 1.8 V fails on (seen 2026-12-11, a 64 GB SDXC card:
+ * "mmc1: error -110 whilst initialising SD card"), Linux has no card, and after a restart neither the boot ROM nor the
+ * firmware can read it either (the controller reports no card) until the power is cut: a board that keeps its firmware
+ * on the SD card then does not start. High speed at 3.3 V always works.
+ */
+&mmc0 {
+	/delete-property/ sd-uhs-sdr50;
+	/delete-property/ sd-uhs-ddr50;
+	/delete-property/ sd-uhs-sdr104;
+	no-1-8-v;
+};
