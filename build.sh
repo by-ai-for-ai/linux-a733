@@ -11,7 +11,7 @@
 #   alexcaoys/allwinner-bsp  A733 BSP drivers ported to 6.18, commit 656a550c (pinned)
 #   patches/                 this repository: Orange Pi 4 Pro device tree + API fixes for 6.18.46+
 #   radxa-pkg/aic8800        AIC8800 WiFi SDIO driver (GPL), commit 5562c254 (pinned)
-#   aic8800/                 this repository: its port to Linux 6.18
+#   aic8800/                 this repository: its port to Linux 6.18 (aic8800/usb/ = the USB driver)
 #
 # WiFi/Bluetooth firmware is NOT built or shipped here (it is not GPL); the edk2-a733 Ubuntu images fetch it from
 # Orange Pi's public firmware repository on first boot.
@@ -91,6 +91,20 @@ AICFW=CONFIG_AIC_FW_PATH=/usr/lib/firmware/aic8800d80
 "${M[@]}" M="$AIC" CONFIG_AIC8800_BTLPM_SUPPORT=n "$AICFW" -j"${JOBS:-$(nproc)}" modules
 "${M[@]}" M="$AIC" CONFIG_AIC8800_BTLPM_SUPPORT=n "$AICFW" INSTALL_MOD_PATH="$W/modules" INSTALL_MOD_STRIP=1 \
   INSTALL_MOD_DIR=updates/aic8800 modules_install
+
+echo "== 5b. AIC8800 WiFi driver (USB, e.g. Radxa Cubie A7A) @ ${AIC_COMMIT:0:8} + aic8800/usb/ patches"
+# Same source repository, separate driver tree. Its modules are aic_load_fw (loads the chip firmware over USB, device
+# a69c:8d80) and the WiFi driver, built here as aic8800_fdrv_usb because the SDIO driver's module is also called
+# aic8800_fdrv. Both load by USB ID, so nothing has to be listed in modules-load.d. The chip firmware is read from
+# /lib/firmware/aic8800D80 (the driver's own default; the files are in the same repository under src/USB/driver_fw/fw).
+AICU=$W/aic8800/src/USB/driver_fw/drivers/aic8800
+if [ ! -f "$AICU/.a733-patched" ]; then
+  for p in "$HERE"/aic8800/usb/*.patch; do (cd "$AICU" && patch -s -p1 < "$p"); done
+  touch "$AICU/.a733-patched"
+fi
+"${M[@]}" M="$AICU" AIC_FDRV_NAME=aic8800_fdrv_usb -j"${JOBS:-$(nproc)}" modules
+"${M[@]}" M="$AICU" AIC_FDRV_NAME=aic8800_fdrv_usb INSTALL_MOD_PATH="$W/modules" INSTALL_MOD_STRIP=1 \
+  INSTALL_MOD_DIR=updates/aic8800-usb modules_install
 echo
 echo "Built $KREL"
 ls -l out/arch/arm64/boot/Image

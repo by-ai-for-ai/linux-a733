@@ -1,0 +1,212 @@
+aic8800 USB driver (radxa-pkg/aic8800 @ 5562c254, src/USB/driver_fw/drivers/aic8800) on Linux 6.18:
+- cfg80211 get_tx_power gained radio_idx and link_id
+- AIC_FDRV_NAME=<name> on the make command line renames the WiFi module (the SDIO driver's module has the same name)
+- default log level: errors only
+
+diff -ruN aic8800-usb-a/aic8800_fdrv/Makefile aic8800-usb-b/aic8800_fdrv/Makefile
+--- a/aic8800_fdrv/Makefile	2026-12-06 08:10:44.587096264 -0500
++++ b/aic8800_fdrv/Makefile	2026-12-14 02:23:21.579543313 -0500
+@@ -5,7 +5,7 @@
+ RWNX_VERS_NUM := 6.4.3.0
+ 
+ CONFIG_AIC8800_WLAN_SUPPORT = m
+-MODULE_NAME = aic8800_fdrv
++MODULE_NAME = $(if $(AIC_FDRV_NAME),$(AIC_FDRV_NAME),aic8800_fdrv)
+ CONFIG_COUNTRY_CODE = "00"
+ 
+ # Support of bootrom start
+diff -ruN aic8800-usb-a/aic8800_fdrv/rwnx_main.c aic8800-usb-b/aic8800_fdrv/rwnx_main.c
+--- a/aic8800_fdrv/rwnx_main.c	2026-12-06 08:10:44.587483299 -0500
++++ b/aic8800_fdrv/rwnx_main.c	2026-12-14 02:22:37.738877984 -0500
+@@ -548,7 +548,7 @@
+ struct semaphore aicwf_deinit_sem;
+ atomic_t aicwf_deinit_atomic;
+ 
+-int aicwf_dbg_level = LOGERROR|LOGINFO|LOGFW;
++int aicwf_dbg_level = LOGERROR;
+ module_param(aicwf_dbg_level, int, 0660);
+ #ifdef CONFIG_DYNAMIC_PWR
+ int dynamic_pwr = 1;
+@@ -4514,6 +4514,12 @@
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0)
+  struct wireless_dev *wdev,
+ #endif
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
++	int radio_idx,
++#endif
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0)
++	unsigned int link_id,
++#endif
+ 	int *mbm)
+ {
+     #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 8, 0)
+diff -ruN aic8800-usb-a/aic_load_fw/aic_bluetooth_main.c aic8800-usb-b/aic_load_fw/aic_bluetooth_main.c
+--- a/aic_load_fw/aic_bluetooth_main.c	2026-12-06 08:10:44.589702208 -0500
++++ b/aic_load_fw/aic_bluetooth_main.c	2026-12-14 02:22:37.738977662 -0500
+@@ -1,83 +1,83 @@
+-#include <linux/module.h>
+-#include <linux/inetdevice.h>
+-#include <linux/version.h>
+-
+-#include "aicwf_usb.h"
+-#include "rwnx_version_gen.h"
+-#include "aicwf_rx_prealloc.h"
+-#include "aicwf_debug.h"
+-#include "aicwf_txq_prealloc.h"
+-
+-
+-#define DRV_CONFIG_FW_NAME             "fw.bin"
+-#define DRV_DESCRIPTION  "AIC BLUETOOTH"
+-#define DRV_COPYRIGHT    "Copyright(c) 2015-2020 AICSemi"
+-#define DRV_AUTHOR       "AICSemi"
+-#define DRV_VERS_MOD "1.0"
+-
+-int testmode = FW_NORMAL_MODE;
+-int adap_test = 0;
+-char paringid[100];
+-int n_para = 1;
+-int ble_scan_wakeup_reboot_time = 1000;
+-int aicwf_dbg_level = LOGERROR|LOGINFO|LOGDEBUG|LOGTRACE;
+-int flash_erase_len = 0x400000;
+-uint32_t ad_data_filter_mask = 0;
+-uint32_t gpio_num = 2;//default select gpiob2 for fw_wakeup_host
+-uint32_t gpio_dft_lvl = 0;//0:defalut pull down,  1:default pull up
+-
+-module_param(aicwf_dbg_level, int, 0660);
+-module_param(ble_scan_wakeup_reboot_time, int, 0660);
+-module_param(testmode, int, 0660);
+-module_param(adap_test, int, 0660);
+-module_param_string(paringid, paringid, 100, 0660);
+-module_param(flash_erase_len, int, 0660);
+-
+-
+-static void aicsmac_driver_register(void)
+-{
+-    aicwf_usb_register();
+-}
+-
+-static int __init aic_bluetooth_mod_init(void)
+-{
+-    printk("%s \n", __func__);
+-    printk("RELEASE DATE:%s \r\n", RELEASE_DATE);
+-#ifdef CONFIG_PREALLOC_RX_SKB
+-    aicwf_prealloc_init();
+-#endif
+-
+-    aicsmac_driver_register();
+-    return 0;
+-}
+-
+-static void __exit aic_bluetooth_mod_exit(void)
+-{
+-    printk("%s\n", __func__);
+-    aicwf_usb_exit();
+-    
+-#ifdef CONFIG_PREALLOC_RX_SKB
+-    aicwf_prealloc_exit();
+-#endif
+-
+-#ifdef CONFIG_PREALLOC_TXQ
+-    aicwf_prealloc_txq_free();
+-#endif
+-}
+-
+-
+-module_init(aic_bluetooth_mod_init);
+-module_exit(aic_bluetooth_mod_exit);
+-
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
+-MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
+-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+-#endif
+-
+-MODULE_FIRMWARE(DRV_CONFIG_FW_NAME);
+-MODULE_DESCRIPTION(DRV_DESCRIPTION);
+-MODULE_VERSION(DRV_VERS_MOD);
+-MODULE_AUTHOR(DRV_COPYRIGHT " " DRV_AUTHOR);
+-MODULE_LICENSE("GPL");
+-
++#include <linux/module.h>
++#include <linux/inetdevice.h>
++#include <linux/version.h>
++
++#include "aicwf_usb.h"
++#include "rwnx_version_gen.h"
++#include "aicwf_rx_prealloc.h"
++#include "aicwf_debug.h"
++#include "aicwf_txq_prealloc.h"
++
++
++#define DRV_CONFIG_FW_NAME             "fw.bin"
++#define DRV_DESCRIPTION  "AIC BLUETOOTH"
++#define DRV_COPYRIGHT    "Copyright(c) 2015-2020 AICSemi"
++#define DRV_AUTHOR       "AICSemi"
++#define DRV_VERS_MOD "1.0"
++
++int testmode = FW_NORMAL_MODE;
++int adap_test = 0;
++char paringid[100];
++int n_para = 1;
++int ble_scan_wakeup_reboot_time = 1000;
++int aicwf_dbg_level = LOGERROR;
++int flash_erase_len = 0x400000;
++uint32_t ad_data_filter_mask = 0;
++uint32_t gpio_num = 2;//default select gpiob2 for fw_wakeup_host
++uint32_t gpio_dft_lvl = 0;//0:defalut pull down,  1:default pull up
++
++module_param(aicwf_dbg_level, int, 0660);
++module_param(ble_scan_wakeup_reboot_time, int, 0660);
++module_param(testmode, int, 0660);
++module_param(adap_test, int, 0660);
++module_param_string(paringid, paringid, 100, 0660);
++module_param(flash_erase_len, int, 0660);
++
++
++static void aicsmac_driver_register(void)
++{
++    aicwf_usb_register();
++}
++
++static int __init aic_bluetooth_mod_init(void)
++{
++    printk("%s \n", __func__);
++    printk("RELEASE DATE:%s \r\n", RELEASE_DATE);
++#ifdef CONFIG_PREALLOC_RX_SKB
++    aicwf_prealloc_init();
++#endif
++
++    aicsmac_driver_register();
++    return 0;
++}
++
++static void __exit aic_bluetooth_mod_exit(void)
++{
++    printk("%s\n", __func__);
++    aicwf_usb_exit();
++    
++#ifdef CONFIG_PREALLOC_RX_SKB
++    aicwf_prealloc_exit();
++#endif
++
++#ifdef CONFIG_PREALLOC_TXQ
++    aicwf_prealloc_txq_free();
++#endif
++}
++
++
++module_init(aic_bluetooth_mod_init);
++module_exit(aic_bluetooth_mod_exit);
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
++MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
++#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
++MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
++#endif
++
++MODULE_FIRMWARE(DRV_CONFIG_FW_NAME);
++MODULE_DESCRIPTION(DRV_DESCRIPTION);
++MODULE_VERSION(DRV_VERS_MOD);
++MODULE_AUTHOR(DRV_COPYRIGHT " " DRV_AUTHOR);
++MODULE_LICENSE("GPL");
++
