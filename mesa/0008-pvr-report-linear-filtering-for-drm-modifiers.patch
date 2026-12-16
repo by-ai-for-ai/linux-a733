@@ -1,0 +1,23 @@
+--- a/src/imagination/vulkan/pvr_formats.c
++++ b/src/imagination/vulkan/pvr_formats.c
+@@ -470,9 +470,19 @@
+     * they differ.
+     */
+    VkDrmFormatModifierPropertiesListEXT *p = (void *)ext;
+-   const VkFormatFeatureFlags2 linear_features =
++   VkFormatFeatureFlags2 linear_features =
+       pvr_get_image_format_features2(pdevice, vk_format, VK_IMAGE_TILING_LINEAR);
+ 
++   /* Linear images filter in 2D only (VK_IMG_filter_linear_2d's bit). DRM format
++    * modifiers describe 2D buffers and linear 3D images cannot be sampled, so
++    * for them this is the ordinary linear filter. Programs that import dma-bufs
++    * (wlroots' Vulkan renderer) check only the core bit.
++    */
++   if (linear_features &
++       VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_LINEAR_2D_BIT_IMG) {
++      linear_features |= VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
++   }
++
+    /* We support LINEAR only yet */
+    if (!linear_features) {
+       p->drmFormatModifierCount = 0;
