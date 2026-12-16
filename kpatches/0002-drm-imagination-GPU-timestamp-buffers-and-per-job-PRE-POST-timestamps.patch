@@ -1,0 +1,799 @@
+From: Djair Guilherme da Silva Junior <djair.jr@gmail.com>
+Subject: [PATCH] drm/imagination: GPU timestamp buffers and per-job PRE/POST timestamps
+
+Adds DRM_IOCTL_PVR_CREATE_TIMESTAMP_BO / DRM_IOCTL_PVR_DESTROY_TIMESTAMP_BO and the
+per-job PRE/POST timestamp slots (drm_pvr_job ts_handle, ts_pre_slots, ts_post_slots),
+written by the firmware once the firmware time correlation is filled.
+
+Userspace needs it for VkPhysicalDeviceLimits::timestampComputeAndGraphics: the Vulkan
+driver probes the create ioctl to decide whether it can report timestamps. gnome-remote-desktop
+rejects a Vulkan device without that limit, so RDP cannot use the GPU without this patch.
+
+Taken from the project's powervr-port (diff of powervr/ against powervr.pre-ts-proto/),
+re-applied on Linux 6.18.65 (offsets only).
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+diff --git a/drivers/gpu/drm/imagination/Makefile b/drivers/gpu/drm/imagination/Makefile
+--- a/drivers/gpu/drm/imagination/Makefile	2026-12-16 16:05:04.007520811 -0300
++++ b/drivers/gpu/drm/imagination/Makefile	2026-12-16 16:07:29.148426478 -0300
+@@ -26,6 +26,7 @@
+ 	pvr_stream.o \
+ 	pvr_stream_defs.o \
+ 	pvr_sync.o \
++	pvr_timestamp.o \
+ 	pvr_vm.o \
+ 	pvr_vm_mips.o
+ 
+diff --git a/drivers/gpu/drm/imagination/pvr_ccb.c b/drivers/gpu/drm/imagination/pvr_ccb.c
+--- a/drivers/gpu/drm/imagination/pvr_ccb.c	2026-12-16 16:05:04.006918126 -0300
++++ b/drivers/gpu/drm/imagination/pvr_ccb.c	2026-12-16 16:05:04.033915553 -0300
+@@ -163,6 +163,13 @@
+ 		break;
+ 	}
+ 
++	case ROGUE_FWIF_FWCCB_CMD_UPDATE_STATS:
++		/* The firmware reports per-process counters (partial renders,
++		 * out of memory, stores). The driver keeps no such statistics;
++		 * every out-of-memory event of a render sends one of these.
++		 */
++		break;
++
+ 	default:
+ 		drm_info(from_pvr_device(pvr_dev), "Received unknown FWCCB command %x\n",
+ 			 cmd->cmd_type);
+diff --git a/drivers/gpu/drm/imagination/pvr_device.h b/drivers/gpu/drm/imagination/pvr_device.h
+--- a/drivers/gpu/drm/imagination/pvr_device.h	2026-12-16 16:05:04.007563422 -0300
++++ b/drivers/gpu/drm/imagination/pvr_device.h	2026-12-16 16:05:04.034064915 -0300
+@@ -343,6 +343,9 @@
+ 	 */
+ 	spinlock_t ctx_list_lock;
+ 
++	/** @ts_corr_last_ns: When the FW timer correlation was last refreshed (CLOCK_MONOTONIC ns). */
++	u64 ts_corr_last_ns;
++
+ 	/** @has_safety_events: Whether this device can raise safety events. */
+ 	bool has_safety_events;
+ };
+@@ -373,6 +376,9 @@
+ 	 */
+ 	struct xarray ctx_handles;
+ 
++	/** @ts_handles: Timestamp buffers of this file, keyed by GEM handle (struct pvr_ts_bo *). */
++	struct xarray ts_handles;
++
+ 	/**
+ 	 * @free_list_handles: Array of free lists belonging to this file. Array
+ 	 * members are of type "struct pvr_free_list *".
+diff --git a/drivers/gpu/drm/imagination/pvr_drv.c b/drivers/gpu/drm/imagination/pvr_drv.c
+--- a/drivers/gpu/drm/imagination/pvr_drv.c	2026-12-16 16:05:04.006392306 -0300
++++ b/drivers/gpu/drm/imagination/pvr_drv.c	2026-12-16 16:05:04.034226719 -0300
+@@ -14,6 +14,7 @@
+ #include "pvr_rogue_defs.h"
+ #include "pvr_rogue_fwif_client.h"
+ #include "pvr_rogue_fwif_shared.h"
++#include "pvr_timestamp.h"
+ #include "pvr_vm.h"
+ 
+ #include <uapi/drm/pvr_drm.h>
+@@ -1160,6 +1161,57 @@
+ 	return err;
+ }
+ 
++/**
++ * pvr_ioctl_create_timestamp_bo() - IOCTL to create a GPU timestamp buffer
++ * @drm_dev: [IN] DRM device.
++ * @raw_args: [IN/OUT] Arguments passed to this IOCTL. This must be of type
++ *            &struct drm_pvr_ioctl_create_timestamp_bo_args.
++ * @file: [IN] DRM file private data.
++ *
++ * Return:
++ *  * 0 on success,
++ *  * -%EINVAL if the slot count is invalid, or
++ *  * Any error from the FW mapping or handle allocation.
++ */
++static int
++pvr_ioctl_create_timestamp_bo(struct drm_device *drm_dev, void *raw_args,
++			      struct drm_file *file)
++{
++	struct drm_pvr_ioctl_create_timestamp_bo_args *args = raw_args;
++	struct pvr_file *pvr_file = to_pvr_file(file);
++	int idx;
++	int err;
++
++	if (!drm_dev_enter(drm_dev, &idx))
++		return -EIO;
++
++	err = pvr_ts_bo_create(pvr_file, args->slot_count, &args->handle);
++
++	drm_dev_exit(idx);
++
++	return err;
++}
++
++/**
++ * pvr_ioctl_destroy_timestamp_bo() - IOCTL to destroy a GPU timestamp buffer
++ * @drm_dev: [IN] DRM device.
++ * @raw_args: [IN] Arguments passed to this IOCTL. This must be of type
++ *            &struct drm_pvr_ioctl_destroy_timestamp_bo_args.
++ * @file: [IN] DRM file private data.
++ */
++static int
++pvr_ioctl_destroy_timestamp_bo(struct drm_device *drm_dev, void *raw_args,
++			       struct drm_file *file)
++{
++	struct drm_pvr_ioctl_destroy_timestamp_bo_args *args = raw_args;
++	struct pvr_file *pvr_file = to_pvr_file(file);
++
++	if (args->_padding_4)
++		return -EINVAL;
++
++	return pvr_ts_bo_destroy(pvr_file, args->handle);
++}
++
+ int
+ pvr_get_uobj(u64 usr_ptr, u32 usr_stride, u32 min_stride, u32 obj_size, void *out)
+ {
+@@ -1285,6 +1337,8 @@
+ 	DRM_PVR_IOCTL(CREATE_HWRT_DATASET, create_hwrt_dataset, DRM_RENDER_ALLOW),
+ 	DRM_PVR_IOCTL(DESTROY_HWRT_DATASET, destroy_hwrt_dataset, DRM_RENDER_ALLOW),
+ 	DRM_PVR_IOCTL(SUBMIT_JOBS, submit_jobs, DRM_RENDER_ALLOW),
++	DRM_PVR_IOCTL(CREATE_TIMESTAMP_BO, create_timestamp_bo, DRM_RENDER_ALLOW),
++	DRM_PVR_IOCTL(DESTROY_TIMESTAMP_BO, destroy_timestamp_bo, DRM_RENDER_ALLOW),
+ };
+ 
+ /* clang-format on */
+@@ -1333,6 +1387,7 @@
+ 	xa_init_flags(&pvr_file->free_list_handles, XA_FLAGS_ALLOC1);
+ 	xa_init_flags(&pvr_file->hwrt_handles, XA_FLAGS_ALLOC1);
+ 	xa_init_flags(&pvr_file->vm_ctx_handles, XA_FLAGS_ALLOC1);
++	xa_init(&pvr_file->ts_handles);
+ 
+ 	/*
+ 	 * Store reference to powervr-specific file private data in DRM file
+@@ -1366,6 +1421,7 @@
+ 	pvr_destroy_free_lists_for_file(pvr_file);
+ 	pvr_destroy_hwrt_datasets_for_file(pvr_file);
+ 	pvr_destroy_vm_contexts_for_file(pvr_file);
++	pvr_ts_bo_fini_all(pvr_file);
+ 
+ 	kfree(pvr_file);
+ 	file->driver_priv = NULL;
+diff --git a/drivers/gpu/drm/imagination/pvr_drv.h b/drivers/gpu/drm/imagination/pvr_drv.h
+--- a/drivers/gpu/drm/imagination/pvr_drv.h	2026-12-16 16:05:04.006534289 -0300
++++ b/drivers/gpu/drm/imagination/pvr_drv.h	2026-12-16 16:05:04.034351666 -0300
+@@ -59,6 +59,7 @@
+  */
+ #define PVR_UOBJ_MIN_SIZE(_obj_name) _Generic(_obj_name \
+ 	PVR_UOBJ_DECL(struct drm_pvr_job, hwrt) \
++	PVR_UOBJ_DECL(struct drm_pvr_ts_slot, slot) \
+ 	PVR_UOBJ_DECL(struct drm_pvr_sync_op, value) \
+ 	PVR_UOBJ_DECL(struct drm_pvr_dev_query_gpu_info, num_phantoms) \
+ 	PVR_UOBJ_DECL(struct drm_pvr_dev_query_runtime_info, cdm_max_local_mem_size_regs) \
+diff --git a/drivers/gpu/drm/imagination/pvr_fw.c b/drivers/gpu/drm/imagination/pvr_fw.c
+--- a/drivers/gpu/drm/imagination/pvr_fw.c	2026-12-16 16:05:04.008053075 -0300
++++ b/drivers/gpu/drm/imagination/pvr_fw.c	2026-12-16 16:05:04.034462623 -0300
+@@ -450,6 +450,46 @@
+ 	gpu_util_fwcb->last_word = PVR_FWIF_GPU_UTIL_STATE_IDLE;
+ }
+ 
++/**
++ * pvr_fw_time_corr_update() - Refresh the FW timer correlation data.
++ * @pvr_dev: Target PowerVR device (must be powered).
++ *
++ * The FW converts ROGUE_CR_TIMER ticks (1 per 256 core clocks) to OS time with
++ * these entries; with all-zero entries every timestamp it writes (for example
++ * for the PRE/POST_TIMESTAMP CCB commands) is 0. The OS time domain used here
++ * is CLOCK_MONOTONIC in nanoseconds.
++ */
++void pvr_fw_time_corr_update(struct pvr_device *pvr_dev)
++{
++	struct pvr_fw_mem *fw_mem = &pvr_dev->fw_dev.mem;
++	struct rogue_fwif_gpu_util_fwcb *cb;
++	struct rogue_fwif_time_corr *entry;
++	u32 hz = clk_get_rate(pvr_dev->core_clk);
++	u32 seq;
++
++	if (!hz)
++		return;
++
++	cb = pvr_fw_object_vmap(fw_mem->gpu_util_fwcb_obj);
++	if (IS_ERR_OR_NULL(cb))
++		return;
++
++	seq = cb->time_corr_seq_count + 1;
++	entry = &cb->time_corr[ROGUE_FWIF_TIME_CORR_CURR_INDEX(seq)];
++	entry->cr_timestamp = pvr_cr_read64(pvr_dev, ROGUE_CR_TIMER) & 0x0000FFFFFFFFFFFFULL;
++	entry->os_timestamp = ktime_get_ns();
++	entry->os_mono_timestamp = entry->os_timestamp;
++	entry->cr_delta_to_os_delta_kns =
++		div_u64(256ULL * 1000000000ULL << ROGUE_FWIF_CRDELTA_TO_OSDELTA_ACCURACY_SHIFT, hz);
++	entry->core_clock_speed = hz;
++	/* Entry first, then the sequence count the FW polls. */
++	wmb();
++	cb->time_corr_seq_count = seq;
++	wmb();
++
++	pvr_fw_object_vunmap(fw_mem->gpu_util_fwcb_obj);
++}
++
+ static int
+ pvr_fw_create_structures(struct pvr_device *pvr_dev)
+ {
+@@ -1268,8 +1308,9 @@
+ 	void *cpu_ptr;
+ 	int err;
+ 
+-	/* %DRM_PVR_BO_PM_FW_PROTECT is implicit for FW objects. */
+-	flags |= DRM_PVR_BO_PM_FW_PROTECT;
++	/* %DRM_PVR_BO_PM_FW_PROTECT is implicit for FW objects, unless they are explicitly shared. */
++	if (!(flags & PVR_BO_FW_UNPROTECTED))
++		flags |= DRM_PVR_BO_PM_FW_PROTECT;
+ 
+ 	fw_obj = kzalloc(sizeof(*fw_obj), GFP_KERNEL);
+ 	if (!fw_obj)
+@@ -1308,7 +1349,11 @@
+ 	return cpu_ptr;
+ 
+ err_put_object:
+-	pvr_fw_object_destroy(fw_obj);
++	/* The GEM object is not created yet when its creation failed. */
++	if (fw_obj->gem)
++		pvr_fw_object_destroy(fw_obj);
++	else
++		kfree(fw_obj);
+ 
+ 	return ERR_PTR(err);
+ }
+diff --git a/drivers/gpu/drm/imagination/pvr_fw.h b/drivers/gpu/drm/imagination/pvr_fw.h
+--- a/drivers/gpu/drm/imagination/pvr_fw.h	2026-12-16 16:05:04.006306826 -0300
++++ b/drivers/gpu/drm/imagination/pvr_fw.h	2026-12-16 16:05:04.034619713 -0300
+@@ -471,6 +471,8 @@
+ 	return pvr_gem_get_dma_addr(fw_obj->gem, offset, dma_addr_out);
+ }
+ 
++void pvr_fw_time_corr_update(struct pvr_device *pvr_dev);
++
+ void pvr_fw_object_get_fw_addr_offset(struct pvr_fw_object *fw_obj, u32 offset, u32 *fw_addr_out);
+ 
+ static __always_inline void
+diff --git a/drivers/gpu/drm/imagination/pvr_gem.h b/drivers/gpu/drm/imagination/pvr_gem.h
+--- a/drivers/gpu/drm/imagination/pvr_gem.h	2026-12-16 16:05:04.004881772 -0300
++++ b/drivers/gpu/drm/imagination/pvr_gem.h	2026-12-16 16:05:04.034695176 -0300
+@@ -57,7 +57,16 @@
+ 
+ #define PVR_BO_FW_NO_CLEAR_ON_RESET BIT_ULL(62)
+ 
+-#define PVR_BO_KERNEL_FLAGS_MASK (PVR_BO_CPU_CACHED | PVR_BO_FW_NO_CLEAR_ON_RESET)
++/*
++ * :PVR_BO_FW_UNPROTECTED: FW objects are PM/FW protected by default, which makes them inaccessible
++ *    to the CPU (userspace) and to client GPU contexts. Set this flag for a FW object that must
++ *    also be read by userspace and by the GPU (GPU timestamp buffers): it is not given
++ *    %DRM_PVR_BO_PM_FW_PROTECT.
++ */
++#define PVR_BO_FW_UNPROTECTED BIT_ULL(61)
++
++#define PVR_BO_KERNEL_FLAGS_MASK \
++	(PVR_BO_CPU_CACHED | PVR_BO_FW_NO_CLEAR_ON_RESET | PVR_BO_FW_UNPROTECTED)
+ 
+ /* Bits 61..3 are undefined. */
+ /* Bits 2..0 are defined in the UAPI. */
+diff --git a/drivers/gpu/drm/imagination/pvr_job.c b/drivers/gpu/drm/imagination/pvr_job.c
+--- a/drivers/gpu/drm/imagination/pvr_job.c	2026-12-16 16:05:04.006751549 -0300
++++ b/drivers/gpu/drm/imagination/pvr_job.c	2026-12-16 16:05:04.034784444 -0300
+@@ -14,6 +14,7 @@
+ #include "pvr_stream.h"
+ #include "pvr_stream_defs.h"
+ #include "pvr_sync.h"
++#include "pvr_timestamp.h"
+ 
+ #include <drm/drm_exec.h>
+ #include <drm/drm_gem.h>
+@@ -27,6 +28,9 @@
+ 	xa_erase(&job->pvr_dev->job_ids, job->id);
+ 
+ 	pvr_hwrt_data_put(job->hwrt);
++	pvr_ts_bo_put(job->ts_bo);
++	kfree(job->ts_pre_fw_addrs);
++	kfree(job->ts_post_fw_addrs);
+ 	pvr_context_put(job->ctx);
+ 
+ 	WARN_ON(job->paired_job);
+@@ -399,6 +403,51 @@
+ 	return 0;
+ }
+ 
++/**
++ * pvr_job_ts_slots_init() - Copy a slot array from userspace and resolve the FW addresses.
++ * @job: Job (its @ts_bo must be set).
++ * @array: Userspace array of &struct drm_pvr_ts_slot.
++ * @addrs_out: Where to store the allocated array of FW addresses.
++ * @count_out: Where to store the number of slots.
++ */
++static int
++pvr_job_ts_slots_init(struct pvr_job *job, const struct drm_pvr_obj_array *array,
++		      u32 **addrs_out, u32 *count_out)
++{
++	struct drm_pvr_ts_slot *slots = NULL;
++	u32 *addrs;
++	int err;
++
++	if (!array->count || array->count > DRM_PVR_MAX_TS_SLOTS_PER_JOB)
++		return -EINVAL;
++
++	err = PVR_UOBJ_GET_ARRAY(slots, array);
++	if (err < 0)
++		return err;
++
++	addrs = kcalloc(array->count, sizeof(*addrs), GFP_KERNEL);
++	if (!addrs) {
++		err = -ENOMEM;
++		goto out_free_slots;
++	}
++
++	for (u32 i = 0; i < array->count; i++) {
++		err = pvr_ts_bo_slot_fw_addr(job->ts_bo, slots[i].slot, &addrs[i]);
++		if (err) {
++			kfree(addrs);
++			goto out_free_slots;
++		}
++	}
++
++	*addrs_out = addrs;
++	*count_out = array->count;
++	err = 0;
++
++out_free_slots:
++	kvfree(slots);
++	return err;
++}
++
+ static struct pvr_job *
+ create_job(struct pvr_device *pvr_dev,
+ 	   struct pvr_file *pvr_file,
+@@ -407,9 +456,18 @@
+ 	struct pvr_job *job = NULL;
+ 	int err;
+ 
++	u32 ts_flags = args->flags & (DRM_PVR_SUBMIT_JOB_TIMESTAMP_PRE |
++				      DRM_PVR_SUBMIT_JOB_TIMESTAMP_POST);
++
+ 	if (!args->cmd_stream || !args->cmd_stream_len)
+ 		return ERR_PTR(-EINVAL);
+ 
++	/* The timestamp flags are common to all job types; the per-type checks only see their own. */
++	args->flags &= ~ts_flags;
++	if ((!ts_flags && (args->ts_handle || args->ts_pre_slots.count || args->ts_post_slots.count)) ||
++	    args->_padding_1c)
++		return ERR_PTR(-EINVAL);
++
+ 	if (args->type != DRM_PVR_JOB_TYPE_GEOMETRY &&
+ 	    args->type != DRM_PVR_JOB_TYPE_FRAGMENT &&
+ 	    (args->hwrt.set_handle || args->hwrt.data_index))
+@@ -442,6 +500,28 @@
+ 		}
+ 	}
+ 
++	if (ts_flags) {
++		job->ts_bo = pvr_ts_bo_lookup(pvr_file, args->ts_handle);
++		if (!job->ts_bo) {
++			err = -EINVAL;
++			goto err_put_job;
++		}
++
++		if (ts_flags & DRM_PVR_SUBMIT_JOB_TIMESTAMP_PRE) {
++			err = pvr_job_ts_slots_init(job, &args->ts_pre_slots, &job->ts_pre_fw_addrs,
++						    &job->ts_pre_count);
++			if (err)
++				goto err_put_job;
++		}
++
++		if (ts_flags & DRM_PVR_SUBMIT_JOB_TIMESTAMP_POST) {
++			err = pvr_job_ts_slots_init(job, &args->ts_post_slots, &job->ts_post_fw_addrs,
++						    &job->ts_post_count);
++			if (err)
++				goto err_put_job;
++		}
++	}
++
+ 	err = pvr_job_fw_cmd_init(job, args);
+ 	if (err)
+ 		goto err_put_job;
+diff --git a/drivers/gpu/drm/imagination/pvr_job.h b/drivers/gpu/drm/imagination/pvr_job.h
+--- a/drivers/gpu/drm/imagination/pvr_job.h	2026-12-16 16:05:04.008615022 -0300
++++ b/drivers/gpu/drm/imagination/pvr_job.h	2026-12-16 16:05:04.034882113 -0300
+@@ -27,6 +27,8 @@
+ /* Forward declaration from "pvr_queue.h". */
+ struct pvr_queue;
+ 
++struct pvr_ts_bo;
++
+ struct pvr_job {
+ 	/** @base: drm_sched_job object. */
+ 	struct drm_sched_job base;
+@@ -88,6 +90,17 @@
+ 	 * the job is done.
+ 	 */
+ 	bool has_pm_ref;
++
++	/** @ts_bo: Timestamp buffer the FW writes PRE/POST timestamps to, or NULL. */
++	struct pvr_ts_bo *ts_bo;
++
++	/** @ts_pre_fw_addrs: FW addresses of the PRE timestamp slots (@ts_pre_count entries). */
++	u32 *ts_pre_fw_addrs;
++	u32 ts_pre_count;
++
++	/** @ts_post_fw_addrs: FW addresses of the POST timestamp slots (@ts_post_count entries). */
++	u32 *ts_post_fw_addrs;
++	u32 ts_post_count;
+ };
+ 
+ /**
+diff --git a/drivers/gpu/drm/imagination/pvr_queue.c b/drivers/gpu/drm/imagination/pvr_queue.c
+--- a/drivers/gpu/drm/imagination/pvr_queue.c	2026-12-16 16:05:04.005455047 -0300
++++ b/drivers/gpu/drm/imagination/pvr_queue.c	2026-12-16 16:05:04.034982648 -0300
+@@ -353,8 +353,14 @@
+ 	/* One UFO cmd for the fence signaling, one UFO cmd per native fence native,
+ 	 * and a command for the job itself.
+ 	 */
+-	return ufo_cmds_size(1) + ufo_cmds_size(ufo_wait_count) +
+-	       pvr_cccb_get_size_of_cmd_with_hdr(job->cmd_len);
++	u32 size = ufo_cmds_size(1) + ufo_cmds_size(ufo_wait_count) +
++		   pvr_cccb_get_size_of_cmd_with_hdr(job->cmd_len);
++
++	/* PRE/POST timestamp commands carry one FW address, padded to 8 bytes. */
++	size += (job->ts_pre_count + job->ts_post_count) *
++		pvr_cccb_get_size_of_cmd_with_hdr(sizeof(u64));
++
++	return size;
+ }
+ 
+ static bool
+@@ -691,10 +697,35 @@
+ 		cmd->partial_render_geom_frag_fence.value = job->done_fence->seqno - 1;
+ 	}
+ 
++	/* The FW converts its timer to OS time with the correlation data, keep it fresh. */
++	if (job->ts_pre_count || job->ts_post_count) {
++		u64 now = ktime_get_ns();
++
++		if (!queue->ctx->pvr_dev->ts_corr_last_ns ||
++		    now - queue->ctx->pvr_dev->ts_corr_last_ns > 100 * NSEC_PER_MSEC) {
++			pvr_fw_time_corr_update(queue->ctx->pvr_dev);
++			queue->ctx->pvr_dev->ts_corr_last_ns = now;
++		}
++	}
++
++	for (u32 i = 0; i < job->ts_pre_count; i++) {
++		u64 ts_cmd = job->ts_pre_fw_addrs[i];
++
++		pvr_cccb_write_command_with_header(cccb, ROGUE_FWIF_CCB_CMD_TYPE_PRE_TIMESTAMP,
++						   sizeof(ts_cmd), &ts_cmd, 0, 0);
++	}
++
+ 	/* Submit job to FW */
+ 	pvr_cccb_write_command_with_header(cccb, job->fw_ccb_cmd_type, job->cmd_len, job->cmd,
+ 					   job->id, job->id);
+ 
++	for (u32 i = 0; i < job->ts_post_count; i++) {
++		u64 ts_cmd = job->ts_post_fw_addrs[i];
++
++		pvr_cccb_write_command_with_header(cccb, ROGUE_FWIF_CCB_CMD_TYPE_POST_TIMESTAMP,
++						   sizeof(ts_cmd), &ts_cmd, 0, 0);
++	}
++
+ 	/* Signal the job fence. */
+ 	pvr_fw_object_get_fw_addr(queue->timeline_ufo.fw_obj, &ufos[0].addr);
+ 	ufos[0].value = job->done_fence->seqno;
+@@ -808,7 +839,7 @@
+ 		}
+ 	}
+ 
+-	drm_sched_start(&queue->scheduler, 0);
++	drm_sched_start(&queue->scheduler, true);
+ }
+ 
+ /**
+@@ -873,7 +904,7 @@
+ 	}
+ 	mutex_unlock(&pvr_dev->queues.lock);
+ 
+-	drm_sched_start(sched, 0);
++	drm_sched_start(sched, true);
+ 
+ 	return DRM_GPU_SCHED_STAT_RESET;
+ }
+diff --git a/drivers/gpu/drm/imagination/pvr_timestamp.c b/drivers/gpu/drm/imagination/pvr_timestamp.c
+--- a/drivers/gpu/drm/imagination/pvr_timestamp.c	1969-12-31 21:00:00.000000000 -0300
++++ b/drivers/gpu/drm/imagination/pvr_timestamp.c	2026-12-16 16:07:29.144837308 -0300
+@@ -0,0 +1,155 @@
++// SPDX-License-Identifier: GPL-2.0-only OR MIT
++/* GPU timestamp buffers: FW-written PRE/POST timestamps around jobs. */
++
++#include "pvr_device.h"
++#include "pvr_fw.h"
++#include "pvr_gem.h"
++#include "pvr_timestamp.h"
++
++#include <drm/drm_gem.h>
++#include <linux/err.h>
++#include <linux/slab.h>
++#include <linux/xarray.h>
++
++#define PVR_TS_BO_MAX_SLOTS 65536U
++
++static void pvr_ts_bo_release(struct kref *kref)
++{
++	struct pvr_ts_bo *ts_bo = container_of(kref, struct pvr_ts_bo, ref);
++
++	pvr_fw_object_unmap_and_destroy(ts_bo->fw_obj);
++	kfree(ts_bo);
++}
++
++/**
++ * pvr_ts_bo_put() - Release a reference on a timestamp buffer.
++ * @ts_bo: Timestamp buffer, may be NULL.
++ *
++ * The FW mapping goes away with the last reference; jobs hold one while they
++ * are in flight, so destroying the buffer from userspace never leaves the FW
++ * writing to unmapped memory.
++ */
++void pvr_ts_bo_put(struct pvr_ts_bo *ts_bo)
++{
++	if (ts_bo)
++		kref_put(&ts_bo->ref, pvr_ts_bo_release);
++}
++
++/**
++ * pvr_ts_bo_create() - Create a timestamp buffer and a GEM handle for it.
++ * @pvr_file: Owning file.
++ * @slot_count: Number of u64 slots.
++ * @handle_out: Where to store the GEM handle.
++ */
++int pvr_ts_bo_create(struct pvr_file *pvr_file, u32 slot_count, u32 *handle_out)
++{
++	struct pvr_device *pvr_dev = pvr_file->pvr_dev;
++	struct pvr_ts_bo *ts_bo, *old;
++	void *cpu_map;
++	size_t size;
++	u32 handle;
++	int err;
++
++	if (!slot_count || slot_count > PVR_TS_BO_MAX_SLOTS)
++		return -EINVAL;
++
++	ts_bo = kzalloc(sizeof(*ts_bo), GFP_KERNEL);
++	if (!ts_bo)
++		return -ENOMEM;
++
++	kref_init(&ts_bo->ref);
++	ts_bo->slot_count = slot_count;
++	size = PAGE_ALIGN((size_t)slot_count * sizeof(u64));
++
++	/* Zeroed on creation (and after a FW hard reset): slots read 0 until written. */
++	cpu_map = pvr_fw_object_create_and_map(pvr_dev, size,
++					       PVR_BO_FW_FLAGS_DEVICE_UNCACHED |
++						       DRM_PVR_BO_ALLOW_CPU_USERSPACE_ACCESS |
++						       PVR_BO_FW_UNPROTECTED,
++					       NULL, NULL, &ts_bo->fw_obj);
++	if (IS_ERR(cpu_map)) {
++		err = PTR_ERR(cpu_map);
++		kfree(ts_bo);
++		return err;
++	}
++
++	err = drm_gem_handle_create(pvr_file->file, gem_from_pvr_gem(ts_bo->fw_obj->gem), &handle);
++	if (err) {
++		pvr_ts_bo_put(ts_bo);
++		return err;
++	}
++
++	old = xa_store(&pvr_file->ts_handles, handle, ts_bo, GFP_KERNEL);
++	if (xa_is_err(old)) {
++		err = xa_err(old);
++		drm_gem_handle_delete(pvr_file->file, handle);
++		pvr_ts_bo_put(ts_bo);
++		return err;
++	}
++	/* A handle number can be reused if userspace closed the GEM handle itself. */
++	pvr_ts_bo_put(old);
++
++	*handle_out = handle;
++	return 0;
++}
++
++/**
++ * pvr_ts_bo_destroy() - Drop the file's reference on a timestamp buffer.
++ * @pvr_file: Owning file.
++ * @handle: GEM handle returned by pvr_ts_bo_create().
++ */
++int pvr_ts_bo_destroy(struct pvr_file *pvr_file, u32 handle)
++{
++	struct pvr_ts_bo *ts_bo = xa_erase(&pvr_file->ts_handles, handle);
++
++	if (!ts_bo)
++		return -EINVAL;
++
++	/* Userspace may already have closed the GEM handle. */
++	drm_gem_handle_delete(pvr_file->file, handle);
++	pvr_ts_bo_put(ts_bo);
++	return 0;
++}
++
++/**
++ * pvr_ts_bo_lookup() - Look a timestamp buffer up by handle, taking a reference.
++ * @pvr_file: Owning file.
++ * @handle: GEM handle.
++ *
++ * Return: the buffer (release with pvr_ts_bo_put()) or NULL.
++ */
++struct pvr_ts_bo *pvr_ts_bo_lookup(struct pvr_file *pvr_file, u32 handle)
++{
++	struct pvr_ts_bo *ts_bo;
++
++	xa_lock(&pvr_file->ts_handles);
++	ts_bo = xa_load(&pvr_file->ts_handles, handle);
++	if (ts_bo)
++		kref_get(&ts_bo->ref);
++	xa_unlock(&pvr_file->ts_handles);
++
++	return ts_bo;
++}
++
++/** pvr_ts_bo_fini_all() - Drop every timestamp buffer of a closing file. */
++void pvr_ts_bo_fini_all(struct pvr_file *pvr_file)
++{
++	struct pvr_ts_bo *ts_bo;
++	unsigned long handle;
++
++	xa_for_each(&pvr_file->ts_handles, handle, ts_bo) {
++		xa_erase(&pvr_file->ts_handles, handle);
++		pvr_ts_bo_put(ts_bo);
++	}
++	xa_destroy(&pvr_file->ts_handles);
++}
++
++/** pvr_ts_bo_slot_fw_addr() - FW virtual address of a u64 slot. */
++int pvr_ts_bo_slot_fw_addr(struct pvr_ts_bo *ts_bo, u32 slot, u32 *fw_addr_out)
++{
++	if (slot >= ts_bo->slot_count)
++		return -EINVAL;
++
++	pvr_fw_object_get_fw_addr_offset(ts_bo->fw_obj, slot * sizeof(u64), fw_addr_out);
++	return 0;
++}
+diff --git a/drivers/gpu/drm/imagination/pvr_timestamp.h b/drivers/gpu/drm/imagination/pvr_timestamp.h
+--- a/drivers/gpu/drm/imagination/pvr_timestamp.h	1969-12-31 21:00:00.000000000 -0300
++++ b/drivers/gpu/drm/imagination/pvr_timestamp.h	2026-12-16 16:07:29.145785900 -0300
+@@ -0,0 +1,27 @@
++/* SPDX-License-Identifier: GPL-2.0-only OR MIT */
++/* GPU timestamp buffers: FW-written PRE/POST timestamps around jobs. */
++
++#ifndef PVR_TIMESTAMP_H
++#define PVR_TIMESTAMP_H
++
++#include <linux/kref.h>
++#include <linux/types.h>
++
++struct pvr_file;
++struct pvr_fw_object;
++
++/** struct pvr_ts_bo - Timestamp buffer: FW-mapped memory exported as a GEM handle. */
++struct pvr_ts_bo {
++	struct kref ref;
++	struct pvr_fw_object *fw_obj;
++	u32 slot_count;
++};
++
++int pvr_ts_bo_create(struct pvr_file *pvr_file, u32 slot_count, u32 *handle_out);
++int pvr_ts_bo_destroy(struct pvr_file *pvr_file, u32 handle);
++struct pvr_ts_bo *pvr_ts_bo_lookup(struct pvr_file *pvr_file, u32 handle);
++void pvr_ts_bo_put(struct pvr_ts_bo *ts_bo);
++void pvr_ts_bo_fini_all(struct pvr_file *pvr_file);
++int pvr_ts_bo_slot_fw_addr(struct pvr_ts_bo *ts_bo, u32 slot, u32 *fw_addr_out);
++
++#endif /* PVR_TIMESTAMP_H */
+diff --git a/include/uapi/drm/pvr_drm.h b/include/uapi/drm/pvr_drm.h
+--- a/include/uapi/drm/pvr_drm.h	2026-12-16 16:05:04.018108141 -0300
++++ b/include/uapi/drm/pvr_drm.h	2026-12-16 16:05:04.021108073 -0300
+@@ -108,6 +108,8 @@
+ #define DRM_IOCTL_PVR_CREATE_HWRT_DATASET PVR_IOCTL(0x0b, DRM_IOWR, create_hwrt_dataset)
+ #define DRM_IOCTL_PVR_DESTROY_HWRT_DATASET PVR_IOCTL(0x0c, DRM_IOW, destroy_hwrt_dataset)
+ #define DRM_IOCTL_PVR_SUBMIT_JOBS PVR_IOCTL(0x0d, DRM_IOW, submit_jobs)
++#define DRM_IOCTL_PVR_CREATE_TIMESTAMP_BO PVR_IOCTL(0x0e, DRM_IOWR, create_timestamp_bo)
++#define DRM_IOCTL_PVR_DESTROY_TIMESTAMP_BO PVR_IOCTL(0x0f, DRM_IOW, destroy_timestamp_bo)
+ 
+ /**
+  * DOC: PowerVR IOCTL DEV_QUERY interface
+@@ -1095,6 +1097,13 @@
+  *
+  *    Logical OR of all the geometry cmd flags.
+  */
++/*
++ * Job flags valid for every job type (bits 16 and up are not used by the
++ * per-type flags below).
++ */
++#define DRM_PVR_SUBMIT_JOB_TIMESTAMP_PRE _BITULL(16)
++#define DRM_PVR_SUBMIT_JOB_TIMESTAMP_POST _BITULL(17)
++
+ #define DRM_PVR_SUBMIT_JOB_GEOM_CMD_FIRST _BITULL(0)
+ #define DRM_PVR_SUBMIT_JOB_GEOM_CMD_LAST _BITULL(1)
+ #define DRM_PVR_SUBMIT_JOB_GEOM_CMD_SINGLE_CORE _BITULL(2)
+@@ -1274,6 +1283,77 @@
+ 	 * Must be zero for non-render jobs.
+ 	 */
+ 	struct drm_pvr_hwrt_data_ref hwrt;
++
++	/**
++	 * @ts_handle: [IN] Timestamp buffer handle, when %DRM_PVR_SUBMIT_JOB_TIMESTAMP_PRE
++	 * or %DRM_PVR_SUBMIT_JOB_TIMESTAMP_POST is set in @flags.
++	 */
++	__u32 ts_handle;
++
++	/** @_padding_1c: Reserved. This field must be zeroed. */
++	__u32 _padding_1c;
++
++	/**
++	 * @ts_pre_slots: [IN] Array of &struct drm_pvr_ts_slot, each receiving the PRE
++	 * timestamp. Used when %DRM_PVR_SUBMIT_JOB_TIMESTAMP_PRE is set; at most
++	 * %DRM_PVR_MAX_TS_SLOTS_PER_JOB entries.
++	 */
++	struct drm_pvr_obj_array ts_pre_slots;
++
++	/** @ts_post_slots: [IN] Same as @ts_pre_slots, for the POST timestamp. */
++	struct drm_pvr_obj_array ts_post_slots;
++};
++
++/**
++ * DOC: GPU timestamps
++ *
++ * The firmware can write a GPU timestamp before (PRE) and after (POST) a job.
++ * Userspace creates a timestamp buffer with %DRM_IOCTL_PVR_CREATE_TIMESTAMP_BO
++ * (a GEM handle backed by memory the firmware writes to; it can be mapped by
++ * the CPU and into a VM context like any other buffer) and tells each job where
++ * to store its timestamps with &drm_pvr_job.ts_handle, &drm_pvr_job.ts_pre_slots,
++ * &drm_pvr_job.ts_post_slots and the %DRM_PVR_SUBMIT_JOB_TIMESTAMP_PRE and
++ * %DRM_PVR_SUBMIT_JOB_TIMESTAMP_POST job flags. A slot is a __u64 holding
++ * CLOCK_MONOTONIC nanoseconds; it is written by the firmware when the job
++ * starts (PRE) or finishes (POST). Slots are 0 until written.
++ */
++
++/** DRM_PVR_MAX_TS_SLOTS_PER_JOB - Maximum number of PRE (and of POST) slots of one job. */
++#define DRM_PVR_MAX_TS_SLOTS_PER_JOB 32
++
++/**
++ * struct drm_pvr_ts_slot - A slot of a timestamp buffer
++ */
++struct drm_pvr_ts_slot {
++	/** @slot: [IN] Index of the __u64 slot in the timestamp buffer. */
++	__u32 slot;
++
++	/** @_padding_4: Reserved. This field must be zeroed. */
++	__u32 _padding_4;
++};
++
++/**
++ * struct drm_pvr_ioctl_create_timestamp_bo_args - Arguments for
++ * %DRM_IOCTL_PVR_CREATE_TIMESTAMP_BO
++ */
++struct drm_pvr_ioctl_create_timestamp_bo_args {
++	/** @slot_count: [IN] Number of __u64 slots wanted (1..65536). */
++	__u32 slot_count;
++
++	/** @handle: [OUT] GEM handle of the timestamp buffer. */
++	__u32 handle;
++};
++
++/**
++ * struct drm_pvr_ioctl_destroy_timestamp_bo_args - Arguments for
++ * %DRM_IOCTL_PVR_DESTROY_TIMESTAMP_BO
++ */
++struct drm_pvr_ioctl_destroy_timestamp_bo_args {
++	/** @handle: [IN] Handle returned by %DRM_IOCTL_PVR_CREATE_TIMESTAMP_BO. */
++	__u32 handle;
++
++	/** @_padding_4: Reserved. This field must be zeroed. */
++	__u32 _padding_4;
+ };
+ 
+ /**
