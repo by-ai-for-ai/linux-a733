@@ -23,6 +23,16 @@
 #    conversion, which waited for the GPU. Text drawing 20x faster, fills 2.5x (Xorg/XFCE and Xwayland).
 #  * patches/0006: keep the partial-render scratch buffer when a later render needs a smaller one, instead of
 #    freeing and reallocating it whenever consecutive renders differ in size (every glamor copy did).
+#  * patches/0009 - 0012: GPU timestamps (timestampComputeAndGraphics, VK_QUERY_TYPE_TIMESTAMP). Mesa 26.3.1 hard-codes
+#    timestampComputeAndGraphics = false, and gnome-remote-desktop 50 skips a Vulkan device without it
+#    (grd-hwaccel-vulkan.c, "Could not find proper device"). The driver reports timestamps only when the kernel has
+#    DRM_IOCTL_PVR_CREATE_TIMESTAMP_BO: kernel patch kpatches/0002 (drm/imagination) is required.
+#  * patches/0013 - 0015: another of the checks gnome-remote-desktop makes before it uses a Vulkan device,
+#    shaderZeroInitializeWorkgroupMemory: 0013 splits 64-bit buffer/global accesses (needs pco_mem_access_size_align_cb,
+#    absent in 26.3.1), 0014 splits 64-bit shared memory accesses and sets the feature, 0015 lists the extension name
+#    VK_KHR_zero_initialize_workgroup_memory.
+#  * RDP also needs the kernel patch patches/0032 (sunxi-drm advertises DRM syncobj timeline): without it mutter does not
+#    offer explicit-sync screen-cast buffers, gnome-remote-desktop requires them, and the client shows a white rectangle.
 #  * patches/0007: cache the compiled tile-init (load-op) shaders; they were compiled by the full shader
 #    compiler on every vkCmdBeginRendering. Offscreen frame cost 3.2 -> 2.8 ms.
 #  * gles1 enabled: without it no EGL config carries EGL_OPENGL_ES_BIT, the default EGL_RENDERABLE_TYPE of

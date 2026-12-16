@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Djair Guilherme da Silva Junior <djair.jr@gmail.com>
+Date: Wed, 2 Dec 2026 16:53:00 -0300
+Subject: [PATCH 15/72] pvr: keep timestamp slots ordered with the GPU jobs
+ that reset them
+
+TOP_OF_PIPE timestamps with no following job were written by the CPU at submit,
+and the GPU query-reset job that runs later zeroed them again, so
+vkGetQueryPoolResults(WAIT) ended in VK_ERROR_DEVICE_LOST. They now attach to the
+end of the last job of the command buffer; with no job at all the CPU write
+waits for the jobs already submitted.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ src/imagination/vulkan/pvr_arch_cmd_buffer.c | 22 +++++++++++++---
+ src/imagination/vulkan/pvr_arch_queue.c      | 27 +++++++++++++++++++-
+ 2 files changed, 45 insertions(+), 4 deletions(-)
+
+diff --git a/src/imagination/vulkan/pvr_arch_cmd_buffer.c b/src/imagination/vulkan/pvr_arch_cmd_buffer.c
+index d7fb74c709d..338a9f22fab 100644
+--- a/src/imagination/vulkan/pvr_arch_cmd_buffer.c
++++ b/src/imagination/vulkan/pvr_arch_cmd_buffer.c
+@@ -10873,9 +10873,25 @@ VkResult PVR_PER_ARCH(EndCommandBuffer)(VkCommandBuffer commandBuffer)
+    if (result != VK_SUCCESS)
+       pvr_cmd_buffer_set_error_unwarned(cmd_buffer, result);
+ 
+-   /* TOP_OF_PIPE timestamps with no following job: written at submit. */
+-   for (uint32_t i = 0; i < state->ts_pending.pre_count; i++)
+-      util_dynarray_append(&state->ts_cpu_slots, state->ts_pending.pre[i]);
++   /* TOP_OF_PIPE timestamps with no following job: the end of the last job of
++    * this command buffer is the same instant, and it keeps the order with the
++    * jobs that touch the slots (a query reset runs as a GPU job). Without any
++    * job they are written by the CPU at submit.
++    */
++   struct pvr_ts_slots *last_ts = NULL;
++
++   list_for_each_entry_rev (struct pvr_sub_cmd, prev, &cmd_buffer->sub_cmds, link) {
++      last_ts = pvr_sub_cmd_ts(prev);
++      if (last_ts)
++         break;
++   }
++
++   for (uint32_t i = 0; i < state->ts_pending.pre_count; i++) {
++      if (last_ts)
++         pvr_ts_slots_add(cmd_buffer, last_ts, false, state->ts_pending.pre[i]);
++      else
++         util_dynarray_append(&state->ts_cpu_slots, state->ts_pending.pre[i]);
++   }
+    state->ts_pending.pre_count = 0;
+ 
+    util_dynarray_fini(&state->query_indices);
+diff --git a/src/imagination/vulkan/pvr_arch_queue.c b/src/imagination/vulkan/pvr_arch_queue.c
+index 5310d4af41a..56d070f93f2 100644
+--- a/src/imagination/vulkan/pvr_arch_queue.c
++++ b/src/imagination/vulkan/pvr_arch_queue.c
+@@ -770,6 +770,7 @@ struct pvr_suspended_data {
+  * the slots no job can carry (timestamps with no job to attach to).
+  */
+ static void pvr_apply_timestamp_lists(struct pvr_device *device,
++                                      struct pvr_queue *queue,
+                                       struct pvr_cmd_buffer *cmd_buffer)
+ {
+    struct pvr_cmd_buffer_state *state = &cmd_buffer->state;
+@@ -792,6 +793,30 @@ static void pvr_apply_timestamp_lists(struct pvr_device *device,
+       util_dynarray_num_elements(&state->ts_cpu_slots, uint32_t);
+ 
+    if (cpu_count) {
++      /* A GPU job already submitted may still reset these slots (query reset
++       * runs on the GPU): write after those jobs finished.
++       */
++      struct vk_sync_wait waits[PVR_JOB_TYPE_MAX];
++      uint32_t wait_count = 0;
++
++      for (uint32_t i = 0; i < PVR_JOB_TYPE_MAX; i++) {
++         if (queue->last_job_signal_sync[i]) {
++            waits[wait_count++] = (struct vk_sync_wait){
++               .sync = queue->last_job_signal_sync[i],
++               .stage_mask = ~(VkPipelineStageFlags2)0,
++               .wait_value = 0,
++            };
++         }
++      }
++
++      if (wait_count) {
++         vk_sync_wait_many(&device->vk,
++                           wait_count,
++                           waits,
++                           VK_SYNC_WAIT_COMPLETE,
++                           UINT64_MAX);
++      }
++
+       const uint64_t now = os_time_get_nano();
+ 
+       for (uint32_t i = 0; i < cpu_count; i++)
+@@ -806,7 +831,7 @@ static VkResult pvr_process_cmd_buffer(struct pvr_device *device,
+ {
+    VkResult result;
+ 
+-   pvr_apply_timestamp_lists(device, cmd_buffer);
++   pvr_apply_timestamp_lists(device, queue, cmd_buffer);
+ 
+    list_for_each_entry_safe (struct pvr_sub_cmd,
+                              sub_cmd,

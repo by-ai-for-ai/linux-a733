@@ -1,0 +1,442 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Djair Guilherme da Silva Junior <djair.jr@gmail.com>
+Date: Wed, 2 Dec 2026 14:56:44 -0300
+Subject: [PATCH 11/72] pvr/winsys: GPU timestamp buffers and per-job timestamp
+ slots
+
+Mirror of the kernel timestamp UAPI (drm-uapi/pvr_drm.h): DRM_IOCTL_PVR_CREATE_
+TIMESTAMP_BO / DESTROY_TIMESTAMP_BO, the DRM_PVR_SUBMIT_JOB_TIMESTAMP_PRE/POST
+job flags and the drm_pvr_job ts_handle/ts_pre_slots/ts_post_slots fields.
+
+Winsys: pvr_winsys_ops::timestamp_buffer_create (NULL when the kernel has no
+support, returns VK_ERROR_FEATURE_NOT_PRESENT on old kernels), a
+pvr_winsys_ts_info (buffer + up to 32 pre and 32 post slots) in the compute,
+transfer, geometry and fragment submit infos, filled into the DRM job by
+pvr_drm_job_set_timestamps(). Render timestamps bracket the geometry job (pre)
+and the fragment job (post); the partial render job is not used because it
+only runs when the parameter buffer overflows.
+
+No behaviour change until the Vulkan query code uses it.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ include/drm-uapi/pvr_drm.h                    | 80 +++++++++++++++++++
+ .../vulkan/winsys/powervr/pvr_drm.c           |  1 +
+ .../vulkan/winsys/powervr/pvr_drm_bo.c        | 45 ++++++++++-
+ .../vulkan/winsys/powervr/pvr_drm_bo.h        | 10 +++
+ .../winsys/powervr/pvr_drm_job_common.h       | 32 ++++++++
+ .../winsys/powervr/pvr_drm_job_compute.c      |  5 ++
+ .../winsys/powervr/pvr_drm_job_render.c       | 20 +++++
+ .../winsys/powervr/pvr_drm_job_transfer.c     |  5 ++
+ src/imagination/vulkan/winsys/pvr_winsys.h    | 30 +++++++
+ 9 files changed, 227 insertions(+), 1 deletion(-)
+
+diff --git a/include/drm-uapi/pvr_drm.h b/include/drm-uapi/pvr_drm.h
+index ccf6c211246..3c05714c620 100644
+--- a/include/drm-uapi/pvr_drm.h
++++ b/include/drm-uapi/pvr_drm.h
+@@ -108,6 +108,8 @@ struct drm_pvr_obj_array {
+ #define DRM_IOCTL_PVR_CREATE_HWRT_DATASET PVR_IOCTL(0x0b, DRM_IOWR, create_hwrt_dataset)
+ #define DRM_IOCTL_PVR_DESTROY_HWRT_DATASET PVR_IOCTL(0x0c, DRM_IOW, destroy_hwrt_dataset)
+ #define DRM_IOCTL_PVR_SUBMIT_JOBS PVR_IOCTL(0x0d, DRM_IOW, submit_jobs)
++#define DRM_IOCTL_PVR_CREATE_TIMESTAMP_BO PVR_IOCTL(0x0e, DRM_IOWR, create_timestamp_bo)
++#define DRM_IOCTL_PVR_DESTROY_TIMESTAMP_BO PVR_IOCTL(0x0f, DRM_IOW, destroy_timestamp_bo)
+ 
+ /**
+  * DOC: PowerVR IOCTL DEV_QUERY interface
+@@ -1095,6 +1097,13 @@ struct drm_pvr_sync_op {
+  *
+  *    Logical OR of all the geometry cmd flags.
+  */
++/*
++ * Job flags valid for every job type (bits 16 and up are not used by the
++ * per-type flags below).
++ */
++#define DRM_PVR_SUBMIT_JOB_TIMESTAMP_PRE _BITULL(16)
++#define DRM_PVR_SUBMIT_JOB_TIMESTAMP_POST _BITULL(17)
++
+ #define DRM_PVR_SUBMIT_JOB_GEOM_CMD_FIRST _BITULL(0)
+ #define DRM_PVR_SUBMIT_JOB_GEOM_CMD_LAST _BITULL(1)
+ #define DRM_PVR_SUBMIT_JOB_GEOM_CMD_SINGLE_CORE _BITULL(2)
+@@ -1274,6 +1283,77 @@ struct drm_pvr_job {
+ 	 * Must be zero for non-render jobs.
+ 	 */
+ 	struct drm_pvr_hwrt_data_ref hwrt;
++
++	/**
++	 * @ts_handle: [IN] Timestamp buffer handle, when %DRM_PVR_SUBMIT_JOB_TIMESTAMP_PRE
++	 * or %DRM_PVR_SUBMIT_JOB_TIMESTAMP_POST is set in @flags.
++	 */
++	__u32 ts_handle;
++
++	/** @_padding_1c: Reserved. This field must be zeroed. */
++	__u32 _padding_1c;
++
++	/**
++	 * @ts_pre_slots: [IN] Array of &struct drm_pvr_ts_slot, each receiving the PRE
++	 * timestamp. Used when %DRM_PVR_SUBMIT_JOB_TIMESTAMP_PRE is set; at most
++	 * %DRM_PVR_MAX_TS_SLOTS_PER_JOB entries.
++	 */
++	struct drm_pvr_obj_array ts_pre_slots;
++
++	/** @ts_post_slots: [IN] Same as @ts_pre_slots, for the POST timestamp. */
++	struct drm_pvr_obj_array ts_post_slots;
++};
++
++/**
++ * DOC: GPU timestamps
++ *
++ * The firmware can write a GPU timestamp before (PRE) and after (POST) a job.
++ * Userspace creates a timestamp buffer with %DRM_IOCTL_PVR_CREATE_TIMESTAMP_BO
++ * (a GEM handle backed by memory the firmware writes to; it can be mapped by
++ * the CPU and into a VM context like any other buffer) and tells each job where
++ * to store its timestamps with &drm_pvr_job.ts_handle, &drm_pvr_job.ts_pre_slots,
++ * &drm_pvr_job.ts_post_slots and the %DRM_PVR_SUBMIT_JOB_TIMESTAMP_PRE and
++ * %DRM_PVR_SUBMIT_JOB_TIMESTAMP_POST job flags. A slot is a __u64 holding
++ * CLOCK_MONOTONIC nanoseconds; it is written by the firmware when the job
++ * starts (PRE) or finishes (POST). Slots are 0 until written.
++ */
++
++/** DRM_PVR_MAX_TS_SLOTS_PER_JOB - Maximum number of PRE (and of POST) slots of one job. */
++#define DRM_PVR_MAX_TS_SLOTS_PER_JOB 32
++
++/**
++ * struct drm_pvr_ts_slot - A slot of a timestamp buffer
++ */
++struct drm_pvr_ts_slot {
++	/** @slot: [IN] Index of the __u64 slot in the timestamp buffer. */
++	__u32 slot;
++
++	/** @_padding_4: Reserved. This field must be zeroed. */
++	__u32 _padding_4;
++};
++
++/**
++ * struct drm_pvr_ioctl_create_timestamp_bo_args - Arguments for
++ * %DRM_IOCTL_PVR_CREATE_TIMESTAMP_BO
++ */
++struct drm_pvr_ioctl_create_timestamp_bo_args {
++	/** @slot_count: [IN] Number of __u64 slots wanted (1..65536). */
++	__u32 slot_count;
++
++	/** @handle: [OUT] GEM handle of the timestamp buffer. */
++	__u32 handle;
++};
++
++/**
++ * struct drm_pvr_ioctl_destroy_timestamp_bo_args - Arguments for
++ * %DRM_IOCTL_PVR_DESTROY_TIMESTAMP_BO
++ */
++struct drm_pvr_ioctl_destroy_timestamp_bo_args {
++	/** @handle: [IN] Handle returned by %DRM_IOCTL_PVR_CREATE_TIMESTAMP_BO. */
++	__u32 handle;
++
++	/** @_padding_4: Reserved. This field must be zeroed. */
++	__u32 _padding_4;
+ };
+ 
+ /**
+diff --git a/src/imagination/vulkan/winsys/powervr/pvr_drm.c b/src/imagination/vulkan/winsys/powervr/pvr_drm.c
+index c45a5385e62..b49fd15ef7b 100644
+--- a/src/imagination/vulkan/winsys/powervr/pvr_drm.c
++++ b/src/imagination/vulkan/winsys/powervr/pvr_drm.c
+@@ -395,6 +395,7 @@ static const struct pvr_winsys_ops drm_winsys_ops = {
+    .get_heaps_info = pvr_drm_winsys_get_heaps_info,
+    .buffer_create = pvr_drm_winsys_buffer_create,
+    .buffer_create_from_fd = pvr_drm_winsys_buffer_create_from_fd,
++   .timestamp_buffer_create = pvr_drm_winsys_timestamp_buffer_create,
+    .buffer_destroy = pvr_drm_winsys_buffer_destroy,
+    .buffer_get_fd = pvr_drm_winsys_buffer_get_fd,
+    .buffer_map = pvr_drm_winsys_buffer_map,
+diff --git a/src/imagination/vulkan/winsys/powervr/pvr_drm_bo.c b/src/imagination/vulkan/winsys/powervr/pvr_drm_bo.c
+index 66cb4e54e07..6829fc061a2 100644
+--- a/src/imagination/vulkan/winsys/powervr/pvr_drm_bo.c
++++ b/src/imagination/vulkan/winsys/powervr/pvr_drm_bo.c
+@@ -119,6 +119,7 @@ static void pvr_drm_buffer_release(struct pvr_drm_winsys_bo *drm_bo)
+ 
+    if (p_atomic_dec_return(&drm_bo->ref_count) == 0) {
+       uint32_t handle = drm_bo->handle;
++      const bool is_timestamp = drm_bo->is_timestamp;
+ 
+       /* Our BO structs are stored in a sparse array in the winsys structure,
+        * so we don't want to free the BO pointer, instead we want to reset it
+@@ -130,7 +131,17 @@ static void pvr_drm_buffer_release(struct pvr_drm_winsys_bo *drm_bo)
+        */
+       memset(drm_bo, 0, sizeof(*drm_bo));
+ 
+-      pvr_drm_destroy_gem_bo(drm_ws, handle);
++      if (is_timestamp) {
++         struct drm_pvr_ioctl_destroy_timestamp_bo_args args = {
++            .handle = handle,
++         };
++
++         drmIoctl(drm_ws->base.render_fd,
++                  DRM_IOCTL_PVR_DESTROY_TIMESTAMP_BO,
++                  &args);
++      } else {
++         pvr_drm_destroy_gem_bo(drm_ws, handle);
++      }
+    }
+ 
+    u_rwlock_rdunlock(&drm_ws->dmabuf_bo_lock);
+@@ -228,6 +239,38 @@ VkResult pvr_drm_winsys_buffer_create(struct pvr_winsys *ws,
+    return VK_SUCCESS;
+ }
+ 
++VkResult
++pvr_drm_winsys_timestamp_buffer_create(struct pvr_winsys *ws,
++                                       uint32_t slot_count,
++                                       struct pvr_winsys_bo **const bo_out)
++{
++   struct pvr_drm_winsys *drm_ws = to_pvr_drm_winsys(ws);
++   struct drm_pvr_ioctl_create_timestamp_bo_args args = {
++      .slot_count = slot_count,
++   };
++   struct pvr_drm_winsys_bo *drm_bo;
++
++   if (drmIoctl(ws->render_fd, DRM_IOCTL_PVR_CREATE_TIMESTAMP_BO, &args))
++      return vk_error(NULL, VK_ERROR_FEATURE_NOT_PRESENT);
++
++   drm_bo = pvr_drm_winsys_lookup_bo(drm_ws, args.handle);
++   assert(drm_bo && drm_bo->handle == 0);
++
++   drm_bo->base.size =
++      ALIGN_POT((uint64_t)slot_count * sizeof(uint64_t), ws->page_size);
++   drm_bo->base.ws = ws;
++   drm_bo->handle = args.handle;
++   drm_bo->flags = DRM_PVR_BO_BYPASS_DEVICE_CACHE |
++                   DRM_PVR_BO_ALLOW_CPU_USERSPACE_ACCESS;
++   drm_bo->is_timestamp = true;
++
++   p_atomic_set(&drm_bo->ref_count, 1);
++
++   *bo_out = &drm_bo->base;
++
++   return VK_SUCCESS;
++}
++
+ VkResult
+ pvr_drm_winsys_buffer_create_from_fd(struct pvr_winsys *ws,
+                                      int fd,
+diff --git a/src/imagination/vulkan/winsys/powervr/pvr_drm_bo.h b/src/imagination/vulkan/winsys/powervr/pvr_drm_bo.h
+index b7879b17354..3a4871be1c9 100644
+--- a/src/imagination/vulkan/winsys/powervr/pvr_drm_bo.h
++++ b/src/imagination/vulkan/winsys/powervr/pvr_drm_bo.h
+@@ -42,6 +42,11 @@ struct pvr_drm_winsys_bo {
+ 
+    uint32_t handle;
+    uint64_t flags;
++
++   /* Timestamp buffer: the kernel keeps a firmware mapping that must be
++    * dropped with DRM_IOCTL_PVR_DESTROY_TIMESTAMP_BO.
++    */
++   bool is_timestamp;
+ };
+ 
+ struct pvr_drm_winsys_vma {
+@@ -62,6 +67,11 @@ VkResult
+ pvr_drm_winsys_buffer_create_from_fd(struct pvr_winsys *ws,
+                                      int fd,
+                                      struct pvr_winsys_bo **const bo_out);
++VkResult
++pvr_drm_winsys_timestamp_buffer_create(struct pvr_winsys *ws,
++                                       uint32_t slot_count,
++                                       struct pvr_winsys_bo **const bo_out);
++
+ void pvr_drm_winsys_buffer_destroy(struct pvr_winsys_bo *bo);
+ 
+ VkResult pvr_drm_winsys_buffer_get_fd(struct pvr_winsys_bo *bo,
+diff --git a/src/imagination/vulkan/winsys/powervr/pvr_drm_job_common.h b/src/imagination/vulkan/winsys/powervr/pvr_drm_job_common.h
+index 932ef483e52..54772c339a5 100644
+--- a/src/imagination/vulkan/winsys/powervr/pvr_drm_job_common.h
++++ b/src/imagination/vulkan/winsys/powervr/pvr_drm_job_common.h
+@@ -26,6 +26,7 @@
+ 
+ #include "drm-uapi/pvr_drm.h"
+ #include "pvr_winsys.h"
++#include "pvr_drm_bo.h"
+ #include "util/macros.h"
+ 
+ static enum drm_pvr_ctx_priority
+@@ -43,4 +44,35 @@ pvr_drm_from_winsys_priority(enum pvr_winsys_ctx_priority priority)
+    }
+ }
+ 
++/* Fills the timestamp fields of a job. pre/post are caller-provided storage
++ * (PVR_WINSYS_MAX_TS_SLOTS_PER_JOB entries each) that must outlive the ioctl.
++ */
++static inline void
++pvr_drm_job_set_timestamps(struct drm_pvr_job *job,
++                           const struct pvr_winsys_ts_info *ts,
++                           struct drm_pvr_ts_slot *pre,
++                           struct drm_pvr_ts_slot *post)
++{
++   if (!ts->bo || (!ts->pre_count && !ts->post_count))
++      return;
++
++   job->ts_handle = to_pvr_drm_winsys_bo(ts->bo)->handle;
++
++   if (ts->pre_count) {
++      for (uint32_t i = 0; i < ts->pre_count; i++)
++         pre[i] = (struct drm_pvr_ts_slot){ .slot = ts->pre[i] };
++
++      job->flags |= DRM_PVR_SUBMIT_JOB_TIMESTAMP_PRE;
++      job->ts_pre_slots = (struct drm_pvr_obj_array)DRM_PVR_OBJ_ARRAY(ts->pre_count, pre);
++   }
++
++   if (ts->post_count) {
++      for (uint32_t i = 0; i < ts->post_count; i++)
++         post[i] = (struct drm_pvr_ts_slot){ .slot = ts->post[i] };
++
++      job->flags |= DRM_PVR_SUBMIT_JOB_TIMESTAMP_POST;
++      job->ts_post_slots = (struct drm_pvr_obj_array)DRM_PVR_OBJ_ARRAY(ts->post_count, post);
++   }
++}
++
+ #endif /* PVR_DRM_JOB_COMMON_H */
+diff --git a/src/imagination/vulkan/winsys/powervr/pvr_drm_job_compute.c b/src/imagination/vulkan/winsys/powervr/pvr_drm_job_compute.c
+index b25c66f28dc..be128f8f8ab 100644
+--- a/src/imagination/vulkan/winsys/powervr/pvr_drm_job_compute.c
++++ b/src/imagination/vulkan/winsys/powervr/pvr_drm_job_compute.c
+@@ -192,6 +192,11 @@ VkResult pvr_drm_winsys_compute_submit(
+       .jobs = DRM_PVR_OBJ_ARRAY(1, &job_args),
+    };
+ 
++   struct drm_pvr_ts_slot ts_pre[PVR_WINSYS_MAX_TS_SLOTS_PER_JOB];
++   struct drm_pvr_ts_slot ts_post[PVR_WINSYS_MAX_TS_SLOTS_PER_JOB];
++
++   pvr_drm_job_set_timestamps(&job_args, &submit_info->ts, ts_pre, ts_post);
++
+    if (submit_info->wait) {
+       struct vk_sync *sync = submit_info->wait;
+ 
+diff --git a/src/imagination/vulkan/winsys/powervr/pvr_drm_job_render.c b/src/imagination/vulkan/winsys/powervr/pvr_drm_job_render.c
+index 46ac4fa67ee..18a294c6c13 100644
+--- a/src/imagination/vulkan/winsys/powervr/pvr_drm_job_render.c
++++ b/src/imagination/vulkan/winsys/powervr/pvr_drm_job_render.c
+@@ -521,6 +521,20 @@ VkResult pvr_drm_winsys_render_submit(
+       .jobs = DRM_PVR_OBJ_ARRAY(2, jobs_args),
+    };
+ 
++   struct drm_pvr_ts_slot geom_ts_pre[PVR_WINSYS_MAX_TS_SLOTS_PER_JOB];
++   struct drm_pvr_ts_slot geom_ts_post[PVR_WINSYS_MAX_TS_SLOTS_PER_JOB];
++   struct drm_pvr_ts_slot frag_ts_pre[PVR_WINSYS_MAX_TS_SLOTS_PER_JOB];
++   struct drm_pvr_ts_slot frag_ts_post[PVR_WINSYS_MAX_TS_SLOTS_PER_JOB];
++
++   /* The partial render job only runs when the parameter buffer overflows,
++    * so the render timestamps bracket the geometry job (pre) and the fragment
++    * job (post).
++    */
++   pvr_drm_job_set_timestamps(&jobs_args[0],
++                              &geom_state->ts,
++                              geom_ts_pre,
++                              geom_ts_post);
++
+    /* Geom syncs */
+ 
+    if (submit_info->geometry.wait) {
+@@ -627,6 +641,12 @@ VkResult pvr_drm_winsys_render_submit(
+       }
+    }
+ 
++   if (submit_info->has_fragment_job)
++      pvr_drm_job_set_timestamps(&jobs_args[2],
++                                 &frag_state->ts,
++                                 frag_ts_pre,
++                                 frag_ts_post);
++
+    jobs_args[0].sync_ops.count = num_geom_syncs;
+    jobs_args[1].sync_ops.count = num_pr_syncs;
+ 
+diff --git a/src/imagination/vulkan/winsys/powervr/pvr_drm_job_transfer.c b/src/imagination/vulkan/winsys/powervr/pvr_drm_job_transfer.c
+index 9ae0f64dade..f79f98e3ace 100644
+--- a/src/imagination/vulkan/winsys/powervr/pvr_drm_job_transfer.c
++++ b/src/imagination/vulkan/winsys/powervr/pvr_drm_job_transfer.c
+@@ -147,6 +147,11 @@ VkResult pvr_drm_winsys_transfer_submit(
+       .jobs = DRM_PVR_OBJ_ARRAY(1, &job_args),
+    };
+ 
++   struct drm_pvr_ts_slot ts_pre[PVR_WINSYS_MAX_TS_SLOTS_PER_JOB];
++   struct drm_pvr_ts_slot ts_post[PVR_WINSYS_MAX_TS_SLOTS_PER_JOB];
++
++   pvr_drm_job_set_timestamps(&job_args, &submit_info->ts, ts_pre, ts_post);
++
+    assert(submit_info->cmd_count == 1);
+ 
+    if (submit_info->wait) {
+diff --git a/src/imagination/vulkan/winsys/pvr_winsys.h b/src/imagination/vulkan/winsys/pvr_winsys.h
+index 90b229244c6..37cd172a7b9 100644
+--- a/src/imagination/vulkan/winsys/pvr_winsys.h
++++ b/src/imagination/vulkan/winsys/pvr_winsys.h
+@@ -282,6 +282,19 @@ struct pvr_winsys_transfer_cmd {
+    } flags;
+ };
+ 
++/* GPU timestamps the firmware writes before (pre) and after (post) a job into
++ * slots of a timestamp buffer (see pvr_winsys_ops::timestamp_buffer_create).
++ */
++#define PVR_WINSYS_MAX_TS_SLOTS_PER_JOB 32
++
++struct pvr_winsys_ts_info {
++   struct pvr_winsys_bo *bo;
++   uint32_t pre[PVR_WINSYS_MAX_TS_SLOTS_PER_JOB];
++   uint32_t pre_count;
++   uint32_t post[PVR_WINSYS_MAX_TS_SLOTS_PER_JOB];
++   uint32_t post_count;
++};
++
+ struct pvr_winsys_transfer_submit_info {
+    uint32_t frame_num;
+    uint32_t job_num;
+@@ -290,6 +303,8 @@ struct pvr_winsys_transfer_submit_info {
+ 
+    uint32_t cmd_count;
+    struct pvr_winsys_transfer_cmd cmds[PVR_TRANSFER_MAX_PREPARES_PER_SUBMIT];
++
++   struct pvr_winsys_ts_info ts;
+ };
+ 
+ struct pvr_winsys_compute_submit_info {
+@@ -308,6 +323,8 @@ struct pvr_winsys_compute_submit_info {
+       bool prevent_all_overlap : 1;
+       bool use_single_core : 1;
+    } flags;
++
++   struct pvr_winsys_ts_info ts;
+ };
+ 
+ struct pvr_winsys_render_submit_info {
+@@ -332,6 +349,8 @@ struct pvr_winsys_render_submit_info {
+       } flags;
+ 
+       struct vk_sync *wait;
++
++      struct pvr_winsys_ts_info ts;
+    } geometry;
+ 
+    struct pvr_winsys_fragment_state {
+@@ -352,6 +371,8 @@ struct pvr_winsys_render_submit_info {
+       } flags;
+ 
+       struct vk_sync *wait;
++
++      struct pvr_winsys_ts_info ts;
+    } fragment, fragment_pr;
+ };
+ 
+@@ -374,6 +395,15 @@ struct pvr_winsys_ops {
+                                      struct pvr_winsys_bo **const bo_out);
+    void (*buffer_destroy)(struct pvr_winsys_bo *bo);
+ 
++   /* Creates a buffer of slot_count 64-bit slots that the firmware writes GPU
++    * timestamps (CLOCK_MONOTONIC nanoseconds) to. It can be CPU mapped and
++    * mapped into a VM like any other buffer; slots read 0 until written. NULL
++    * if the kernel does not support GPU timestamps.
++    */
++   VkResult (*timestamp_buffer_create)(struct pvr_winsys *ws,
++                                       uint32_t slot_count,
++                                       struct pvr_winsys_bo **const bo_out);
++
+    VkResult (*buffer_get_fd)(struct pvr_winsys_bo *bo, int *const fd_out);
+ 
+    VkResult (*buffer_map)(struct pvr_winsys_bo *bo, void *addr);

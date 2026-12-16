@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Djair Guilherme da Silva Junior <djair.jr@gmail.com>
+Date: Fri, 11 Dec 2026 20:17:06 -0300
+Subject: [PATCH 65/72] pvr: keep the timestamps written in a secondary command
+ buffer
+
+The secondary's render sub command is merged into the primary's, and the lists
+of timestamp slots of its job were dropped with it, so the slot stayed zero
+(query_pool.concurrent_queries.secondary_command_buffer).
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ src/imagination/vulkan/pvr_arch_cmd_buffer.c | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/src/imagination/vulkan/pvr_arch_cmd_buffer.c b/src/imagination/vulkan/pvr_arch_cmd_buffer.c
+index 58f7c25b4c9..2992135e920 100644
+--- a/src/imagination/vulkan/pvr_arch_cmd_buffer.c
++++ b/src/imagination/vulkan/pvr_arch_cmd_buffer.c
+@@ -2793,6 +2793,11 @@ pvr_cmd_buffer_in_render_pass(const struct pvr_cmd_buffer *const cmd_buffer)
+    return rp_info->pass || rp_info->dynamic_render;
+ }
+ 
++static void pvr_ts_slots_add(struct pvr_cmd_buffer *cmd_buffer,
++                             struct pvr_ts_slots *ts,
++                             bool pre,
++                             uint32_t slot);
++
+ /* The timestamp slots of a sub command, or NULL if it does not become a job. */
+ static struct pvr_ts_slots *pvr_sub_cmd_ts(struct pvr_sub_cmd *sub_cmd)
+ {
+@@ -10977,6 +10982,21 @@ pvr_execute_graphics_cmd_buffer(struct pvr_cmd_buffer *cmd_buffer,
+       if (!sec_sub_cmd->gfx.empty_cmd)
+          primary_sub_cmd->gfx.empty_cmd = false;
+ 
++      /* The timestamps written in the secondary belong to the job that now
++       * carries its draws. */
++      for (uint32_t t = 0; t < sec_sub_cmd->gfx.job.ts.pre_count; t++) {
++         pvr_ts_slots_add(cmd_buffer,
++                          &primary_sub_cmd->gfx.job.ts,
++                          true,
++                          sec_sub_cmd->gfx.job.ts.pre[t]);
++      }
++      for (uint32_t t = 0; t < sec_sub_cmd->gfx.job.ts.post_count; t++) {
++         pvr_ts_slots_add(cmd_buffer,
++                          &primary_sub_cmd->gfx.job.ts,
++                          false,
++                          sec_sub_cmd->gfx.job.ts.post[t]);
++      }
++
+       if (sec_sub_cmd->gfx.query_pool) {
+          primary_sub_cmd->gfx.query_pool = sec_sub_cmd->gfx.query_pool;
+ 
