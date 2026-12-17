@@ -60,6 +60,11 @@ if [ ! -e "$K/bsp" ]; then
   ln -s ../allwinner-bsp "$K/bsp"
   for p in "$K"/bsp/patches/*.patch; do (cd "$K" && patch -s -p1 < "$p"); done
 fi
+# Orange Pi 4 Pro system changes outside the BSP (kernel-tree patches), applied once.
+if [ ! -e "$K/.a733-kpatches" ]; then
+  for p in "$HERE"/kpatches/*.patch; do [ -f "$p" ] && (cd "$K" && patch -s -p1 < "$p"); done
+  touch "$K/.a733-kpatches"
+fi
 cp "$K"/bsp/configs/linux-6.18/*.dts* "$K"/arch/arm64/boot/dts/allwinner/
 BOARDS="sun60i-a733-orangepi-4-pro sun60i-a733-orangepi-zero3w sun60i-a733-orangepi-zero3w-whisplay sun60i-a733-orangepi-zero4 sun60i-a733-cubie-a7a-bya"
 for b in $BOARDS; do
@@ -72,6 +77,12 @@ mkdir -p out
 [ -f out/.config ] || cp "$K"/bsp/configs/linux-6.18/defconfig out/.config
 M=(make -C "$K" O="$W/out" "${ARCH_ARGS[@]}" LOCALVERSION=$LOCALVERSION BSP_TOP="$K/bsp/"
    KBUILD_BUILD_USER=build KBUILD_BUILD_HOST=linux-a733)
+# Options of the system that runs today (config-extra.fragment); each line is CONFIG_X=y|m
+if [ -f "$HERE/config-extra.fragment" ]; then
+  grep -E '^CONFIG_[A-Z0-9_]+=' "$HERE/config-extra.fragment" | while IFS== read -r k v; do
+    "$K"/scripts/config --file out/.config --set-val "${k#CONFIG_}" "$v"
+  done
+fi
 "${M[@]}" olddefconfig
 "${M[@]}" -j"${JOBS:-$(nproc)}" Image modules dtbs
 rm -rf modules

@@ -1,0 +1,43 @@
+From c9e2ae23c77570f381afdde5becd0df2510e8670 Mon Sep 17 00:00:00 2001
+From: Djair Guilherme da Silva Junior <djair.jr@gmail.com>
+Date: Wed, 16 Dec 2026 16:31:55 -0300
+Subject: [PATCH] drm/sunxi: advertise DRM syncobj and timeline syncobj support
+
+mutter (GNOME 50) offers explicit-sync screen-cast buffers only when
+drmGetCap(DRM_CAP_SYNCOBJ_TIMELINE) is non-zero on the DRM device of its
+renderer. On the Orange Pi 4 Pro that device is the display node (card0,
+sunxi-drm), which has no render node of its own: the GPU is a separate
+powervr device that mutter reaches through it.
+
+sunxi-drm did not set DRIVER_SYNCOBJ or DRIVER_SYNCOBJ_TIMELINE, so card0
+reported DRM_CAP_SYNCOBJ=0 and DRM_CAP_SYNCOBJ_TIMELINE=0 (measured on the
+board) while powervr (card2/renderD129) reported 1 and 1. mutter then
+published only the fallback ParamBuffers without SPA_META_SyncTimeline,
+and gnome-remote-desktop 50, which requires that meta as mandatory when
+its EGL supports explicit sync, got -EINVAL from the PipeWire buffer
+negotiation ("error alloc buffers: Invalid argument") and the RDP client
+showed a white rectangle.
+
+The syncobj ioctls are generic DRM core code; the driver only has to
+declare the features. No other change is needed in sunxi-drm.
+---
+ drivers/drm/sunxi_drm_drv.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/drm/sunxi_drm_drv.c b/drivers/drm/sunxi_drm_drv.c
+index cae1443c..81bff21e 100644
+--- a/drivers/drm/sunxi_drm_drv.c
++++ b/drivers/drm/sunxi_drm_drv.c
+@@ -402,7 +402,8 @@ DEFINE_DRM_GEM_CMA_FOPS(sunxi_drm_driver_fops);
+ DEFINE_DRM_GEM_DMA_FOPS(sunxi_drm_driver_fops);
+ #endif
+ static struct drm_driver sunxi_drm_driver = {
+-	.driver_features = DRIVER_MODESET | DRIVER_GEM | DRIVER_ATOMIC,
++	.driver_features = DRIVER_MODESET | DRIVER_GEM | DRIVER_ATOMIC |
++			   DRIVER_SYNCOBJ | DRIVER_SYNCOBJ_TIMELINE,
+ 	.fops = &sunxi_drm_driver_fops,
+ 	.ioctls             = sunxi_drm_ioctls,
+ 	.num_ioctls         = ARRAY_SIZE(sunxi_drm_ioctls),
+-- 
+2.55.0
+

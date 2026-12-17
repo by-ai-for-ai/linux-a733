@@ -1,0 +1,152 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Djair Guilherme da Silva Junior <djair.jr@gmail.com>
+Date: Sat, 28 Nov 2026 07:50:19 -0300
+Subject: [PATCH 04/72] pco: split 64-bit buffer and global accesses into
+ 32-bit accesses
+
+The translation to PCO handles only 32-bit data and asserted so, but the asserts are compiled out in release builds. A uint64_t read from a UBO, an SSBO or global memory, for example a buffer device address stored in a buffer, loaded only one word and the high half was garbage. The GPU then faulted and the firmware reset the context. Run nir_lower_mem_access_bit_sizes for UBO, SSBO and global, and split the 64-bit load_global_2x32 and store_global_2x32 that nir_lower_explicit_io already produced. Fixes 384 failing dEQP-VK.binding_model.buffer_device_address tests (convert, crossconvertp2u).
+---
+ src/imagination/pco/pco_nir.c | 123 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 123 insertions(+)
+
+diff --git a/src/imagination/pco/pco_nir.c b/src/imagination/pco/pco_nir.c
+index 2db0f008942..6a88c971309 100644
+--- a/src/imagination/pco/pco_nir.c
++++ b/src/imagination/pco/pco_nir.c
+@@ -460,6 +460,119 @@ static inline bool is_inline_ubo(unsigned desc_set,
+    return binding_data->is_inline_ubo;
+ }
+ 
++/**
++ * Splits 64-bit global loads and stores into 32-bit ones. The translation to PCO
++ * only handles 32-bit data (the asserts that said so are compiled out in release
++ * builds), and nir_lower_mem_access_bit_sizes does not see the *_2x32 forms that
++ * nir_lower_explicit_io already produced. Needed for pointers stored in
++ * buffers (VK_KHR_buffer_device_address with shaderInt64).
++ */
++static bool lower_global_64bit_cb(nir_builder *b,
++                                  nir_intrinsic_instr *intr,
++                                  UNUSED void *cb_data)
++{
++   bool is_load;
++
++   switch (intr->intrinsic) {
++   case nir_intrinsic_load_global_2x32:
++      is_load = true;
++      break;
++
++   case nir_intrinsic_store_global_2x32:
++      is_load = false;
++      break;
++
++   default:
++      return false;
++   }
++
++   nir_def *val = is_load ? &intr->def : intr->src[0].ssa;
++   if (val->bit_size != 64)
++      return false;
++
++   b->cursor = nir_before_instr(&intr->instr);
++
++   nir_def *addr = is_load ? intr->src[0].ssa : intr->src[1].ssa;
++   nir_def *addr64 = nir_pack_64_2x32(b, addr);
++
++   const unsigned num_comps = val->num_components;
++   const enum gl_access_qualifier access = nir_intrinsic_access(intr);
++   const unsigned align = nir_combined_align(nir_intrinsic_align_mul(intr),
++                                             nir_intrinsic_align_offset(intr));
++   const unsigned comp_align = MIN2(align, 8);
++
++   if (is_load) {
++      nir_def *comps[NIR_MAX_VEC_COMPONENTS];
++
++      for (unsigned i = 0; i < num_comps; i++) {
++         nir_def *comp_addr = nir_unpack_64_2x32(b, nir_iadd_imm(b, addr64, 8 * i));
++         nir_def *words = nir_load_global_2x32(b,
++                                               2,
++                                               32,
++                                               comp_addr,
++                                               .access = access,
++                                               .align_mul = comp_align,
++                                               .align_offset = 0);
++         comps[i] = nir_pack_64_2x32(b, words);
++      }
++
++      nir_def_replace(&intr->def, nir_vec(b, comps, num_comps));
++   } else {
++      const unsigned wrmask = nir_intrinsic_write_mask(intr);
++
++      for (unsigned i = 0; i < num_comps; i++) {
++         if (!(wrmask & BITFIELD_BIT(i)))
++            continue;
++
++         nir_def *comp_addr = nir_unpack_64_2x32(b, nir_iadd_imm(b, addr64, 8 * i));
++         nir_def *words = nir_unpack_64_2x32(b, nir_channel(b, val, i));
++         nir_store_global_2x32(b,
++                               words,
++                               comp_addr,
++                               .write_mask = 0x3,
++                               .access = access,
++                               .align_mul = comp_align,
++                               .align_offset = 0);
++      }
++
++      nir_instr_remove(&intr->instr);
++   }
++
++   return true;
++}
++
++/**
++ * The backend loads and stores 32-bit words (trans_load_buffer and the store
++ * paths assert that, and the assert is compiled out in release builds). Split
++ * every wider access, for example a uint64_t in a UBO or SSBO that is then used
++ * as a buffer device address, into 32-bit accesses.
++ */
++static nir_mem_access_size_align
++pco_mem_access_size_align_cb(nir_intrinsic_op intrin,
++                             uint8_t bytes,
++                             uint8_t bit_size,
++                             uint32_t align_mul,
++                             uint32_t align_offset,
++                             bool offset_is_const,
++                             enum gl_access_qualifier access,
++                             const void *cb_data)
++{
++   const uint32_t align = nir_combined_align(align_mul, align_offset);
++
++   if ((bytes & 1) || align == 1)
++      bit_size = 8;
++   else if ((bytes & 2) || align == 2)
++      bit_size = 16;
++   else
++      bit_size = 32;
++
++   return (nir_mem_access_size_align){
++      .num_components = MIN2(bytes / (bit_size / 8), 4),
++      .bit_size = bit_size,
++      .align = bit_size / 8,
++   };
++}
++
+ static bool should_vectorize_mem_cb(unsigned align_mul,
+                                     unsigned align_offset,
+                                     unsigned bit_size,
+@@ -1071,6 +1184,16 @@ void pco_lower_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
+             nir_var_mem_global,
+             nir_address_format_2x32bit_global);
+ 
++   NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_global_64bit_cb, nir_metadata_control_flow, NULL);
++
++   NIR_PASS(_,
++            nir,
++            nir_lower_mem_access_bit_sizes,
++            &(nir_lower_mem_access_bit_sizes_options){
++               .modes = nir_var_mem_ubo | nir_var_mem_ssbo | nir_var_mem_global,
++               .callback = pco_mem_access_size_align_cb,
++            });
++
+    nir_move_options move_options = nir_move_load_global | nir_move_load_ubo |
+                                    nir_move_load_ssbo | nir_move_load_input |
+                                    nir_move_load_frag_coord | nir_move_alu |
