@@ -1,0 +1,111 @@
+From 363b7f6c6271968e253e2a4d150eda696d6124f6 Mon Sep 17 00:00:00 2001
+From: Jacob George <jacob@by-ai-for-ai.com>
+Date: Thu, 17 Dec 2026 04:56:28 -0500
+Subject: [PATCH] drm/sunxi: text console on the display (fbdev emulation),
+ firmware framebuffer handed over
+
+Without a desktop, the screen went black after GRUB: the console stayed on the firmware's EFI framebuffer
+(efifb), which is no longer shown once this driver drives HDMI, and the driver had no fbdev of its own.
+- select DRM_CLIENT_SELECTION (DRM_FBDEV_EMULATION then defaults to y) and set up the fbdev client with the
+  DMA GEM helpers after registering
+- remove the conflicting firmware framebuffer when binding, so the console moves to the new fbdev
+- sunxi_drm_dsi.c: the in-cell panel notifier calls dsi_notify_call_chain() from sunxi_fbdev_core.c when fbdev
+  emulation is on, but that file is not built in this port; keep using sunxi_disp_notify_call_chain() as before
+Tested on an Orange Pi Zero 3W (Ubuntu server image, HDMI capture): login prompt on tty1.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/drm/Kconfig         |  1 +
+ drivers/drm/sunxi_drm_drv.c | 11 +++++++++++
+ drivers/drm/sunxi_drm_dsi.c |  6 +++---
+ 3 files changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/drm/Kconfig b/drivers/drm/Kconfig
+index d3265898..2ae7cb6c 100644
+--- a/drivers/drm/Kconfig
++++ b/drivers/drm/Kconfig
+@@ -11,6 +11,7 @@ config AW_DRM
+ 	select DRM_GEM_DMA_HELPER
+ 	select DRM_DISPLAY_HELPER
+ 	select DRM_CLIENT
++	select DRM_CLIENT_SELECTION
+ 	select VIDEOMODE_HELPERS
+ 	default n
+ 
+diff --git a/drivers/drm/sunxi_drm_drv.c b/drivers/drm/sunxi_drm_drv.c
+index cae1443c..19163143 100644
+--- a/drivers/drm/sunxi_drm_drv.c
++++ b/drivers/drm/sunxi_drm_drv.c
+@@ -22,6 +22,8 @@
+ #else
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+ #include <drm/drm_fbdev_dma.h>
++#include <drm/clients/drm_client_setup.h>
++#include <linux/aperture.h>
+ #endif
+ #include <drm/drm_gem_dma_helper.h>
+ #endif
+@@ -416,6 +418,8 @@ static struct drm_driver sunxi_drm_driver = {
+ #else
+ 	DRM_GEM_DMA_DRIVER_OPS_VMAP,
+ #endif
++	/* fbdev emulation: a text console (and /dev/fb0) on the display once this driver owns it */
++	DRM_FBDEV_DMA_DRIVER_OPS,
+ };
+ 
+ #define DRV_PTR(drv, cond) (IS_ENABLED(cond) ? &drv : NULL)
+@@ -1213,6 +1217,11 @@ static int sunxi_drm_bind(struct device *dev)
+ 	unsigned int clone_mask = 0;
+ 
+ 	DRM_INFO("%s start\n", __FUNCTION__);
++	/* The firmware's EFI framebuffer (efifb) holds the console until now. Remove it so that the console moves to
++	 * this driver's fbdev (DRM_FBDEV_EMULATION) instead of drawing into a buffer that is no longer shown. */
++	ret = aperture_remove_all_conflicting_devices(DRIVER_NAME);
++	if (ret)
++		DRM_INFO("could not remove the firmware framebuffer: %d\n", ret);
+ //	private = devm_drm_dev_alloc(dev, &sunxi_drm_driver,
+ //	    struct sunxi_drm_private, base);
+ 	private = __devm_drm_dev_alloc(dev, &sunxi_drm_driver,
+@@ -1263,6 +1272,8 @@ static int sunxi_drm_bind(struct device *dev)
+ 
+ dev_register:
+ 	ret = drm_dev_register(drm, 0);
++	if (!ret)
++		drm_client_setup(drm, NULL);	/* fbdev client: console on the display (DRM_FBDEV_EMULATION) */
+ 
+ #if IS_ENABLED(CONFIG_PROC_FS)
+ 	ret = sunxi_drm_procfs_init(drm);
+diff --git a/drivers/drm/sunxi_drm_dsi.c b/drivers/drm/sunxi_drm_dsi.c
+index f9d032a1..0f4f49b1 100644
+--- a/drivers/drm/sunxi_drm_dsi.c
++++ b/drivers/drm/sunxi_drm_dsi.c
+@@ -56,7 +56,7 @@
+ #define DSI_DISPLL_CLK
+ #endif
+ 
+-#if IS_ENABLED (CONFIG_DRM_FBDEV_EMULATION)
++#if IS_ENABLED (CONFIG_DRM_FBDEV_EMULATION) && defined(SUNXI_VENDOR_FBDEV_CORE)	/* sunxi_fbdev_core.c: not built in this port */
+ void dsi_notify_call_chain(int cmd, int flag);
+ #else
+ void sunxi_disp_notify_call_chain(int cmd, int flag);
+@@ -875,7 +875,7 @@ void sunxi_drm_dsi_encoder_atomic_enable(struct drm_encoder *encoder,
+ 		if (ret < 0)
+ 			DRM_DEV_INFO(dsi->dev, "failed to enable dsi ouput\n");
+ 		if (dsi->dsi_para.mode_flags & (MIPI_DSI_ASYNC_INCELL | MIPI_DSI_SYNC_INCELL))
+-#if IS_ENABLED (CONFIG_DRM_FBDEV_EMULATION)
++#if IS_ENABLED (CONFIG_DRM_FBDEV_EMULATION) && defined(SUNXI_VENDOR_FBDEV_CORE)	/* sunxi_fbdev_core.c: not built in this port */
+ 			dsi_notify_call_chain(SUNXI_PANEL_EVENT_UNBLANK,
+ 					dsi->dsi_para.mode_flags & MIPI_DSI_SYNC_INCELL);
+ #else
+@@ -912,7 +912,7 @@ void sunxi_drm_dsi_encoder_atomic_disable(struct drm_encoder *encoder,
+ 	dsi->sdrm.panel->prepare_prev_first = false;
+ 
+ 	if (dsi->dsi_para.mode_flags & (MIPI_DSI_ASYNC_INCELL | MIPI_DSI_SYNC_INCELL))
+-#if IS_ENABLED (CONFIG_DRM_FBDEV_EMULATION)
++#if IS_ENABLED (CONFIG_DRM_FBDEV_EMULATION) && defined(SUNXI_VENDOR_FBDEV_CORE)	/* sunxi_fbdev_core.c: not built in this port */
+ 		dsi_notify_call_chain(SUNXI_PANEL_EVENT_BLANK,
+ 				dsi->dsi_para.mode_flags & MIPI_DSI_SYNC_INCELL);
+ #else
+-- 
+2.43.0
+
